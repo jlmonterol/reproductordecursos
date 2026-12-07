@@ -31,7 +31,7 @@ TARGET_LANGUAGES = ["en"]
 # Constantes cuyo texto se traduce al mostrarse con tr(variable).
 # Para tuplas (nombre, valor) o diccionarios de tuplas se toma el primer elemento de texto.
 TRANSLATED_CONSTANTS = {"SUBJECT_SUGGESTIONS", "TEXT_COLORS", "HIGHLIGHT_COLORS", "EXPORT_FORMATS",
-                        "NO_DESCRIPTION", "PUBLISH_DATE"}
+                        "NO_DESCRIPTION", "PUBLISH_DATE", "PERIOD_NAMES"}
 
 
 # =================================================

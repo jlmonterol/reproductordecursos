@@ -42,6 +42,7 @@ from app.logic.pomodoro import PomodoroTimer
 from app.logic.library import summarize_course
 from app.logic.course_config import CourseConfig, app_display_name
 from app.logic.study_tracker import StudyTracker
+from app.logic.study_stats import format_duration, goal_for_day
 
 # Widgets y Diálogos Propios
 
@@ -56,6 +57,7 @@ from app.gui.dialogs.test_dialog import TestEvaluationDialog
 from app.gui.dialogs.export_dialog import ExportNotesDialog
 from app.gui.dialogs.library_dialog import LibraryDialog
 from app.gui.dialogs.course_settings_dialog import CourseSettingsDialog
+from app.gui.dialogs.study_dialog import StudyDialog
 from app.gui.dialogs.message_dialogs import show_info, ask_confirmation, show_course_info as show_course_info_dialog
 from app.gui.exercise_actions import ExerciseActions, find_exercise_folder
 from app.gui.tree_manager import CourseTreeManager
@@ -105,7 +107,9 @@ class MainWindow(QMainWindow):
         self.study_save_timer = QTimer(self)
         self.study_save_timer.setInterval(STUDY_SAVE_MS)
         self.study_save_timer.timeout.connect(self.study_tracker.flush)
+        self.study_save_timer.timeout.connect(self._on_study_time_saved)
         self.study_save_timer.start()
+        self.study_dialog = None
 
         self.player.set_volume(self.data_manager.get_setting("volume", DEFAULT_VOLUME))
         self.is_audio_mode = False
@@ -195,6 +199,7 @@ class MainWindow(QMainWindow):
 
         # 5. Aplicar Tema Inicial (paleta, hoja de estilo global, iconos, títulos y slider).
         self._apply_theme()
+        self._update_today_line()
 
         # 6. Restaurar estado previo (Posición de ventana, tamaño de paneles)
         self._restore_ui_state()
@@ -380,6 +385,10 @@ class MainWindow(QMainWindow):
         self.btn_open_audio.setToolTip(tr("Seleccionar directorio de grabaciones/audios. (Alt + A)"))
         self.btn_open_audio.clicked.connect(self.change_audios)
 
+        self.btn_study = QPushButton(tr("Estudio"))
+        self.btn_study.setToolTip(tr("Calendario, estadísticas y planificación de tu tiempo de estudio. (Alt + L)"))
+        self.btn_study.clicked.connect(self.show_study)
+
         self.btn_options = QPushButton(tr("Opciones"))
         self.btn_options.setToolTip(tr("Opciones y configuración del reproductor. (Alt + O)"))
         self.btn_options.clicked.connect(self.show_options)
@@ -387,6 +396,7 @@ class MainWindow(QMainWindow):
         row1.addWidget(self.btn_library)
         row1.addWidget(self.btn_open_course)
         row1.addWidget(self.btn_open_audio)
+        row1.addWidget(self.btn_study)
         left_layout.addLayout(row1)
 
         # Fila 2 Botones (Opciones, Pomodoro, Tema y Acerca de)
@@ -405,7 +415,23 @@ class MainWindow(QMainWindow):
         row2.addWidget(self.btn_theme)
         row2.addWidget(self.btn_about)
         left_layout.addLayout(row2)
-        left_layout.addSpacing(10)
+
+        # Línea "Hoy": tiempo estudiado hoy y, si hay meta, barra de progreso hacia ella. Al pulsarla se abre el calendario.
+        row_today = QHBoxLayout()
+        row_today.setSpacing(8)
+        self.btn_today = QPushButton()
+        self.btn_today.setFlat(True)
+        self.btn_today.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_today.setStyleSheet("QPushButton { text-align: left; border: none; padding: 2px 4px; }")
+        self.btn_today.setToolTip(tr("Tiempo estudiado hoy. Pulsa para abrir el calendario de estudio. (Alt + L)"))
+        self.btn_today.clicked.connect(self.show_study)
+        self.today_progress = QProgressBar()
+        self.today_progress.setTextVisible(False)
+        self.today_progress.setMaximumHeight(8)
+        row_today.addWidget(self.btn_today)
+        row_today.addWidget(self.today_progress, 1)
+        left_layout.addLayout(row_today)
+        left_layout.addSpacing(6)
 
         # Árbol de Contenidos
         left_layout.addWidget(QLabel(tr("<b>Explorador de contenido:</b>")))
@@ -925,6 +951,41 @@ class MainWindow(QMainWindow):
                 self._clear_related_files()
                 self._add_resources_button()
 
+    # =================================================
+    #   ESTUDIO (CALENDARIO, ESTADÍSTICAS Y PLANIFICACIÓN)
+    # =================================================
+
+    # Abre la ventana Estudio (no modal). Si ya está abierta, la trae al frente y la refresca.
+    def show_study(self):
+        self.study_tracker.flush(force=True)
+        if self.study_dialog is None:
+            self.study_dialog = StudyDialog(self, self.data_manager, self.course_path)
+            self.study_dialog.data_changed.connect(self._update_today_line)
+        else:
+            self.study_dialog.refresh()
+        self.study_dialog.show()
+        self.study_dialog.raise_()
+        self.study_dialog.activateWindow()
+
+    def _on_study_time_saved(self):
+        self._update_today_line()
+        if self.study_dialog is not None and self.study_dialog.isVisible():
+            self.study_dialog.refresh()
+
+    # "Hoy: 45 min de 1 h 00 min" (con meta) o "Hoy: 45 min estudiados" (sin meta).
+    def _update_today_line(self):
+        today = datetime.date.today()
+        studied = sum(self.data_manager.get_study_time_by_day(today.isoformat(), today.isoformat()).values())
+        goal = goal_for_day(self.data_manager.get_study_goals(), today)
+        if goal:
+            self.btn_today.setText(tr("Hoy: {done} de {goal}", done=format_duration(studied), goal=format_duration(goal)))
+            self.today_progress.setRange(0, int(goal))
+            self.today_progress.setValue(int(min(studied, goal)))
+            self.today_progress.setVisible(True)
+        else:
+            self.btn_today.setText(tr("Hoy: {done} estudiados", done=format_duration(studied)))
+            self.today_progress.setVisible(False)
+
     def show_library(self):
         dlg = LibraryDialog(self, self.data_manager, self.course_path)
         accepted = dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_path
@@ -1403,6 +1464,7 @@ class MainWindow(QMainWindow):
         icon_map = {
             # Panel Izquierdo
             self.btn_library: "library",
+            self.btn_study: "calendar",
             self.btn_open_course: "folder",
             self.btn_open_audio: "music",
             self.btn_options: "settings",
@@ -1548,6 +1610,7 @@ class MainWindow(QMainWindow):
 
     def show_options(self):
         OptionsDialog(self, self.data_manager).exec()
+        self._update_today_line()  # Al borrar los datos desde Opciones, el tiempo de hoy vuelve a 0.
 
     # --- LÓGICA DE BOTONES --- #
 
@@ -1750,6 +1813,9 @@ class MainWindow(QMainWindow):
 
         # Alt + B: Biblioteca de cursos
         QShortcut(QKeySequence("Alt+B"), self).activated.connect(self.show_library)
+
+        # Alt + L: Estudio (calendario, estadísticas y planificación)
+        QShortcut(QKeySequence("Alt+L"), self).activated.connect(self.show_study)
 
         # Alt + C: Abrir Curso (carpeta)
         QShortcut(QKeySequence("Alt+C"), self).activated.connect(self.change_course)

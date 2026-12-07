@@ -80,7 +80,22 @@ CREATE TABLE IF NOT EXISTS study_log (
     seconds   REAL NOT NULL DEFAULT 0,
     PRIMARY KEY (day, course_id, rel_path)
 );
+
+-- Tiempo de estudio añadido a mano (lo estudiado fuera del reproductor: prácticas, lecturas...).
+CREATE TABLE IF NOT EXISTS study_manual (
+    id         INTEGER PRIMARY KEY,
+    day        TEXT NOT NULL,                -- AAAA-MM-DD
+    course_id  INTEGER REFERENCES courses(id) ON DELETE SET NULL,  -- NULL = sin curso concreto
+    seconds    REAL NOT NULL,
+    note       TEXT NOT NULL DEFAULT '',
+    created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_manual_day ON study_manual(day);
 """
+
+# Ajustes del calendario de estudio: metas en minutos por día de la semana (lunes..domingo) y fechas objetivo por curso.
+STUDY_GOALS_SETTING = "study_goals"
+COURSE_TARGETS_SETTING = "course_targets"
 
 
 def _now() -> str:
@@ -499,18 +514,103 @@ class DataManager:
                 ON CONFLICT(day, course_id, rel_path) DO UPDATE SET seconds = seconds + excluded.seconds
             """, (day, cid, rel_path, float(seconds)))
 
-    # Segundos estudiados por día entre dos fechas (incluidas), opcionalmente de un solo curso.
+    # Segundos estudiados por día entre dos fechas (incluidas), opcionalmente de un solo curso (incluye el tiempo manual).
     def get_study_time_by_day(self, start_day: str, end_day: str, course_path: Optional[str] = None) -> Dict[str, float]:
-        sql = "SELECT day, SUM(seconds) AS s FROM study_log WHERE day BETWEEN ? AND ?"
-        params: list = [start_day, end_day]
+        totals: Dict[str, float] = {}
+        for e in self.get_study_entries(start_day, end_day, course_path):
+            totals[e["day"]] = totals.get(e["day"], 0.0) + e["seconds"]
+        return totals
+
+    # Detalle del tiempo estudiado entre dos fechas: reproducción (por medio) y tiempo manual.
+    # Cada entrada: {day, course_path, course_name, rel_path, seconds, manual, id, note}.
+    def get_study_entries(self, start_day: str, end_day: str, course_path: Optional[str] = None) -> List[Dict[str, Any]]:
+        cid = None
         if course_path:
             cid = self._course_id(course_path)
             if cid is None:
-                return {}
-            sql += " AND course_id = ?"
-            params.append(cid)
-        sql += " GROUP BY day"
-        return {r["day"]: r["s"] for r in self.conn.execute(sql, params)}
+                return []
+        course_filter = " AND c.id = ?" if cid is not None else ""
+        params: list = [start_day, end_day] + ([cid] if cid is not None else [])
+        entries = [{
+            "day": r["day"], "course_path": r["path"], "course_name": r["name"], "rel_path": r["rel_path"],
+            "seconds": r["seconds"], "manual": False, "id": None, "note": "",
+        } for r in self.conn.execute(
+            "SELECT s.day, s.rel_path, s.seconds, c.path, c.name FROM study_log s JOIN courses c ON c.id = s.course_id "
+            "WHERE s.day BETWEEN ? AND ?" + course_filter, params)]
+        entries += [{
+            "day": r["day"], "course_path": r["path"] or "", "course_name": r["name"] or "", "rel_path": "",
+            "seconds": r["seconds"], "manual": True, "id": r["id"], "note": r["note"],
+        } for r in self.conn.execute(
+            "SELECT m.id, m.day, m.seconds, m.note, c.path, c.name FROM study_manual m LEFT JOIN courses c ON c.id = m.course_id "
+            "WHERE m.day BETWEEN ? AND ?" + course_filter, params)]
+        return entries
+
+    # Añade tiempo de estudio a mano. Sin curso ('course_path' vacío) cuenta como estudio general.
+    def add_manual_study(self, day: str, seconds: float, course_path: str = "", note: str = "") -> None:
+        if seconds <= 0:
+            return
+        with self.conn:
+            cid = self._course_id(course_path, create=True) if course_path else None
+            self.conn.execute("INSERT INTO study_manual (day, course_id, seconds, note, created_at) VALUES (?, ?, ?, ?, ?)",
+                              (day, cid, float(seconds), note, _now()))
+
+    def delete_manual_study(self, entry_id: int) -> None:
+        with self.conn:
+            self.conn.execute("DELETE FROM study_manual WHERE id = ?", (entry_id,))
+
+    # Vídeos/audios marcados como vistos entre dos fechas: [{day, course_path, course_name, rel_path}].
+    def get_completed_entries(self, start_day: str, end_day: str, course_path: Optional[str] = None) -> List[Dict[str, Any]]:
+        sql = ("SELECT substr(k.completed_at, 1, 10) AS day, k.rel_path, c.path, c.name FROM completed k "
+               "JOIN courses c ON c.id = k.course_id WHERE substr(k.completed_at, 1, 10) BETWEEN ? AND ?")
+        params: list = [start_day, end_day]
+        if course_path:
+            sql += " AND c.path = ?"
+            params.append(self._get_course_key(course_path))
+        return [{"day": r["day"], "course_path": r["path"], "course_name": r["name"], "rel_path": r["rel_path"]}
+                for r in self.conn.execute(sql, params)]
+
+    # Intentos de test entre dos fechas: [{day, course_path, course_name, test_key, percent}].
+    def get_test_entries(self, start_day: str, end_day: str, course_path: Optional[str] = None) -> List[Dict[str, Any]]:
+        key = self._get_course_key(course_path) if course_path else None
+        entries = []
+        for r in self.conn.execute("SELECT t.test_key, t.data, c.path, c.name FROM test_attempts t "
+                                   "JOIN courses c ON c.id = t.course_id"):
+            if key and r["path"] != key:
+                continue
+            try:
+                data = json.loads(r["data"])
+            except ValueError:
+                continue
+            day = str(data.get("date", ""))[:10]
+            if start_day <= day <= end_day:
+                entries.append({"day": day, "course_path": r["path"], "course_name": r["name"],
+                                "test_key": r["test_key"], "percent": float(data.get("percent", 0) or 0)})
+        return entries
+
+    # Meta de estudio en minutos para cada día de la semana (lunes..domingo). Por defecto, sin metas.
+    def get_study_goals(self) -> List[int]:
+        goals = self.get_setting(STUDY_GOALS_SETTING, [])
+        if not isinstance(goals, list) or len(goals) != 7:
+            return [0] * 7
+        return [max(0, int(g or 0)) for g in goals]
+
+    def set_study_goals(self, minutes_by_weekday: List[int]) -> None:
+        self.set_setting(STUDY_GOALS_SETTING, [max(0, int(m)) for m in minutes_by_weekday][:7])
+
+    # Fechas objetivo para terminar cada curso: {ruta_del_curso: "AAAA-MM-DD"}.
+    def get_course_targets(self) -> Dict[str, str]:
+        targets = self.get_setting(COURSE_TARGETS_SETTING, {})
+        return targets if isinstance(targets, dict) else {}
+
+    # Fija (o quita, con day vacío) la fecha objetivo de un curso.
+    def set_course_target(self, course_path: str, day: str) -> None:
+        targets = self.get_course_targets()
+        key = self._get_course_key(course_path)
+        if day:
+            targets[key] = day
+        else:
+            targets.pop(key, None)
+        self.set_setting(COURSE_TARGETS_SETTING, targets)
 
     # =================================================
     # GESTIÓN DE DATOS (RESET Y LIMPIEZA)
@@ -536,7 +636,7 @@ class DataManager:
         theme = self.get_theme()
         language = self.get_setting("language")
         with self.conn:
-            for table in ("study_log", "test_attempts", "notes", "completed", "courses", "settings"):
+            for table in ("study_manual", "study_log", "test_attempts", "notes", "completed", "courses", "settings"):
                 self.conn.execute(f"DELETE FROM {table}")
             self._put_setting("theme", theme)
             if language:
