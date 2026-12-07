@@ -147,10 +147,12 @@ class RichNotesEdit(QTextEdit):
 
     # Repinta todos los enlaces con el color de enlace del tema actual.
     # Qt "hornea" el color en el formato del texto al crear o cargar un enlace, así que tras cambiar de tema (o al abrir un apunte guardado con el otro tema) quedaban con el color antiguo: azul oscuro sobre fondo oscuro.
-    # No cuenta como modificación del apunte.
+    # No cuenta como modificación del apunte: se bloquean las señales para no activar el autoguardado ni el botón Guardar.
     def recolor_links(self):
         doc = self.document()
         was_modified = doc.isModified()
+        edit_blocked = self.blockSignals(True)
+        doc_blocked = doc.blockSignals(True)
         color = self._link_color()
         cursor = QTextCursor(doc)
         cursor.beginEditBlock()
@@ -169,6 +171,8 @@ class RichNotesEdit(QTextEdit):
             block = block.next()
         cursor.endEditBlock()
         doc.setModified(was_modified)
+        doc.blockSignals(doc_blocked)
+        self.blockSignals(edit_blocked)
 
     def _anchor_format(self, href: str) -> QTextCharFormat:
         fmt = QTextCharFormat()

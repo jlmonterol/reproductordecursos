@@ -23,10 +23,10 @@ from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter,
     QTreeWidget, QTreeWidgetItemIterator, QLabel, QPushButton, QSlider, QFrame, QCheckBox, QProgressBar,
     QTextBrowser, QScrollArea, QFileDialog, QMessageBox,
-    QApplication, QSizePolicy, QDialog
+    QApplication, QSizePolicy, QDialog, QTabWidget
 )
 from PyQt6.QtCore import Qt, QSize, QEvent, QTimer, QUrl, QByteArray
-from PyQt6.QtGui import QIcon, QDesktopServices, QKeySequence, QShortcut
+from PyQt6.QtGui import QIcon, QDesktopServices, QKeySequence, QShortcut, QCursor
 
 # Importaciones de NUESTRA arquitectura
 
@@ -62,6 +62,11 @@ from app.gui.styles import apply_theme, slider_qss, title_color, time_label_colo
 
 log = logging.getLogger(__name__)
 
+# El panel derecho pasó de 3 a 2 secciones; con una clave nueva no se aplica la posición guardada de la versión anterior.
+RIGHT_SPLITTER_KEY = "right_splitter_v2"
+
+NO_DESCRIPTION = "Sin descripción."
+
 # Tipos de ítem del árbol que son reproducibles ("media" = vídeo, "audio" = grabación).
 MEDIA_TYPES = ("media", "audio")
 
@@ -77,7 +82,7 @@ class MainWindow(QMainWindow):
     # =================================================
     # CONSTRUCTOR (__INIT__)
     # =================================================
-    
+
     # Inicializa los controladores, carga la configuración guardada,
     # construye la interfaz gráfica y conecta las señales (eventos).
 
@@ -95,6 +100,15 @@ class MainWindow(QMainWindow):
         # Acciones sobre carpetas de ejercicios (copiar al directorio de trabajo / abrir en el IDE).
         self.exercise_actions = ExerciseActions(self, self.data_manager)
 
+        # Pantalla completa: autoocultado de controles y sondeo del ratón.
+        self._fs_hide_timer = QTimer(self)
+        self._fs_hide_timer.setSingleShot(True)
+        self._fs_hide_timer.timeout.connect(self._hide_fullscreen_controls)
+        self._fs_mouse_timer = QTimer(self)
+        self._fs_mouse_timer.setInterval(250)
+        self._fs_mouse_timer.timeout.connect(self._poll_fullscreen_mouse)
+        self._last_cursor_pos = None
+
         # Modos de reproducción (botones "Repetir" y "Reproducción continua").
         self.repeat_enabled = False
         self.continuous_enabled = False
@@ -108,7 +122,7 @@ class MainWindow(QMainWindow):
         # Cargar preferencia de tema guardada (Oscuro/Claro)
         self.dark_mode = (self.data_manager.get_theme() == "dark")
         self.is_video_fullscreen = False
-        
+
         # Timer para la cuenta regresiva (Reproducción continua).
         self.countdownTimer = QTimer()
         self.countdownTimer.setInterval(1000) # 1 segundo
@@ -118,7 +132,7 @@ class MainWindow(QMainWindow):
 
         # Configuración Lógica Pomodoro.
         self.pomodoro_logic = PomodoroTimer()
-        
+
         # Conectar señales del motor Pomodoro a métodos de la ventana.
         self.pomodoro_logic.tick.connect(self._on_pomodoro_tick)
         self.pomodoro_logic.phase_changed.connect(self._on_pomodoro_phase)
@@ -136,32 +150,32 @@ class MainWindow(QMainWindow):
         self.blink_timer.setInterval(500) # 500ms
         self.blink_timer.timeout.connect(self._blink_pomodoro_label)
         self.blink_label_visible = True
-        
+
         # Configuración Base de la Ventana.
         self.setWindowTitle(APP_NAME)
         # Tamaño por defecto (se sobrescribirá si hay datos guardados).
-        self.resize(1200, 720) 
+        self.resize(1200, 720)
         icon_path = resource_path("ReproductorCursos.ico")
         if os.path.exists(icon_path):
             self.setWindowIcon(QIcon(icon_path))
 
         # 2. Construir Interfaz (Método Gigante).
-        
+
         self.setup_ui()
-        
+
         # Delegar la gestión del árbol al TreeManager.
         self.tree_manager = CourseTreeManager(self.tree, self.data_manager, self.dark_mode)
 
         # 3. Conectar Señales del Reproductor (PlayerController).
-        
+
         # Conectamos eventos del VLC (cambio de tiempo, fin de video) a la UI.
         self.player.time_changed.connect(self._on_player_time_changed)
         self.player.position_changed.connect(self._on_player_position_changed)
         self.player.play_state_changed.connect(self._on_player_state_changed)
         self.player.finished.connect(self._on_player_finished)
-        
+
         # 4. Vincular el VideoWidget con el Player.
-        
+
         # Esto le dice a VLC "pinta el video dentro de este widget negro".
         self.player.set_video_output(self.videoWidget)
 
@@ -170,14 +184,17 @@ class MainWindow(QMainWindow):
 
         # 6. Restaurar estado previo (Posición de ventana, tamaño de paneles)
         self._restore_ui_state()
+        if self.data_manager.get_setting("sidebar_hidden", False):
+            self.left_panel.hide()
+            self.btn_sidebar.setChecked(True)
 
         # 7. Inicializar atajos de teclado (Shortcuts)
         self.setup_shortcuts()
-     
+
     # =================================================
     # DIÁLOGO DE EXPORTACIÓN (SHOW_EXPORT_DIALOG)
     # =================================================
-        
+
     def show_export_dialog(self):
         # Guardar antes los cambios pendientes para que la exportación incluya lo último escrito.
         self._save_notes_if_modified()
@@ -191,7 +208,7 @@ class MainWindow(QMainWindow):
     # =================================================
     # EVENTO CIERRE DE VENTANA (CLOSEEVENT)
     # =================================================
-    
+
     # Se ejecuta automáticamente al cerrar la app.
     # Guarda la geometría de la ventana y la posición de los divisores (splitters) para que al abrirla de nuevo esté igual.
 
@@ -212,14 +229,14 @@ class MainWindow(QMainWindow):
         self.data_manager.set_splitter_state("main_splitter", main_state)
         # Splitter Derecho (Video vs Notas)
         right_state = self.right_splitter.saveState().toHex().data().decode('utf-8')
-        self.data_manager.set_splitter_state("right_splitter", right_state)
+        self.data_manager.set_splitter_state(RIGHT_SPLITTER_KEY, right_state)
         # Continuar con el cierre normal
         super().closeEvent(event)
 
     # =================================================
     # FILTRO DE EVENTOS (EVENTFILTER)
     # =================================================
-    
+
     # Permite interceptar eventos antes de que lleguen a los widgets hijos.
     # Se usa aquí para:
     # - Detectar el DOBLE CLIC DERECHO en el árbol (marcar visto).
@@ -239,16 +256,16 @@ class MainWindow(QMainWindow):
                     item = self.tree.itemAt(event.pos())
                     if item:
                         self._toggle_item_completion(item)
-                        return True 
-        
+                        return True
+
         return super().eventFilter(watched, event)
 
     # =================================================
     # LÓGICA DE CUENTA REGRESIVA (_ON_COUNTDOWN_TICK)
     # =================================================
-    
+
     # Maneja la lógica de "Reproducción Continua". Muestra un aviso en pantalla antes de saltar al siguiente video automáticamente.
-    
+
     def _cancel_countdown(self):
         if self.countdownTimer.isActive():
             self.countdownTimer.stop()
@@ -258,7 +275,7 @@ class MainWindow(QMainWindow):
     # Se ejecuta cada segundo cuando hay una cuenta regresiva; si llega a cero, reproduce el siguiente video.
     def _on_countdown_tick(self):
         self.countdown_remaining -= 1
-        
+
         if self.countdown_remaining > 0:
             self.countdownLabel.setText(
                 f"Reproducción continua: siguiente vídeo/audio en {self.countdown_remaining} segundos..."
@@ -266,7 +283,7 @@ class MainWindow(QMainWindow):
         else:
             # Tiempo cumplido: Saltar al siguiente.
             self._cancel_countdown()
-            
+
             # Ejecutar el siguiente video (el candidato calculado al terminar o, si no hay, el siguiente del árbol).
             item = self.next_item_candidate or self._adjacent_media_item(+1)
             self._play_item(item)
@@ -327,12 +344,12 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.main_splitter)
 
         # --- PANEL IZQUIERDO (Navegación) --- #
-        
+
         self.left_panel = QWidget()
         left_layout = QVBoxLayout(self.left_panel)
-        
+
         # Botones Superiores (Abrir, Opciones, Pomodoro...).
-        
+
         # Fila 1 (Biblioteca, Abrir Curso y Abrir Audios).
         row1 = QHBoxLayout()
         self.btn_library = QPushButton("Biblioteca")
@@ -342,7 +359,7 @@ class MainWindow(QMainWindow):
         self.btn_open_course = QPushButton("Abrir Curso...")
         self.btn_open_course.setToolTip("Seleccionar directorio raíz del curso de video. (Alt + C)")
         self.btn_open_course.clicked.connect(self.change_course)
-        
+
         self.btn_open_audio = QPushButton("Abrir Audios...")
         self.btn_open_audio.setToolTip("Seleccionar directorio de grabaciones/audios. (Alt + A)")
         self.btn_open_audio.clicked.connect(self.change_audios)
@@ -350,7 +367,7 @@ class MainWindow(QMainWindow):
         self.btn_options = QPushButton("Opciones")
         self.btn_options.setToolTip("Opciones y configuración del reproductor. (Alt + O)")
         self.btn_options.clicked.connect(self.show_options)
-        
+
         row1.addWidget(self.btn_library)
         row1.addWidget(self.btn_open_course)
         row1.addWidget(self.btn_open_audio)
@@ -379,17 +396,17 @@ class MainWindow(QMainWindow):
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.itemClicked.connect(self._on_tree_item_clicked)
-        
-        left_layout.addWidget(self.tree, 1) 
+
+        left_layout.addWidget(self.tree, 1)
         left_layout.addSpacing(5)
 
         # Áreas de Archivos y Ejercicios (Scroll Areas).
-        
+
         # Archivos del capítulo.
         left_layout.addWidget(QLabel("<b>Archivos relacionados del Capítulo:</b>"))
         self.scroll_files = QScrollArea()
         self.scroll_files.setWidgetResizable(True)
-        self.scroll_files.setMinimumHeight(150)
+        self.scroll_files.setMinimumHeight(90)
         self.files_container = QWidget()
         self.files_layout = QVBoxLayout(self.files_container)
         self.files_layout.setContentsMargins(5,5,5,5)
@@ -414,34 +431,24 @@ class MainWindow(QMainWindow):
         self.lbl_pomodoro_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_pomodoro_status.setStyleSheet("color: #aa0000; font-weight: bold;")
         left_layout.addWidget(self.lbl_pomodoro_status)
-        
-        # Footer (Información de Autor y Correo).
+
+        # Footer (Información de Autor y Correo), en dos líneas para dejar más alto al árbol.
         footer_widget = QWidget()
         footer_layout = QVBoxLayout(footer_widget)
-        footer_layout.setContentsMargins(0, 10, 0, 0)
-        footer_layout.setSpacing(2)
-        
-        lbl_created = QLabel("Creado por:")
-        lbl_created.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lbl_created.setStyleSheet("font-weight: bold;")
-        
+        footer_layout.setContentsMargins(0, 6, 0, 0)
+        footer_layout.setSpacing(1)
+
         # Autor, correo y año salen de app/config.py (un único lugar para actualizarlos).
-        lbl_name = QLabel(AUTHOR)
-        lbl_name.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl_created = QLabel(f"Creado por: <b>{AUTHOR}</b> · {COPYRIGHT_YEAR}")
+        lbl_created.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self.lbl_email = EmailLabel(f"mailto:{CONTACT_EMAIL}?subject={FOOTER_EMAIL_SUBJECT}", CONTACT_EMAIL)
         self.lbl_email.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_email.setToolTip("Se abre tu correo… ¡y espero tu mensaje alegre! ;)")
 
-        lbl_year = QLabel(COPYRIGHT_YEAR)
-        lbl_year.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lbl_year.setStyleSheet("font-weight: bold;")
-        
         footer_layout.addWidget(lbl_created)
-        footer_layout.addWidget(lbl_name)
         footer_layout.addWidget(self.lbl_email)
-        footer_layout.addWidget(lbl_year)
-        
+
         left_layout.addWidget(footer_widget)
 
         # --- PANEL DERECHO (Video + Info) --- #
@@ -451,52 +458,57 @@ class MainWindow(QMainWindow):
         right_layout.setContentsMargins(0,0,0,0)
 
         # Header (Imagen del curso, Títulos, Checkbox completado).
-        
+
         self.header_container = QWidget()
-        self.header_container.setFixedHeight(100)
+        # Encabezado compacto (64 px) para dejar más alto al vídeo en portátiles de 1366x768.
+        self.header_container.setFixedHeight(64)
         header_layout = QHBoxLayout(self.header_container)
-        header_layout.setContentsMargins(10, 0, 10, 0)
-        
-        # A. Imagen del curso 80x80.
+        header_layout.setContentsMargins(8, 2, 8, 2)
+
+        # A. Imagen del curso 56x56.
         self.img_course = CourseImageLabel()
         # self.img_course.setToolTip("Doble clic para ver información del curso") OJO al habilitarlo el ToolTip no respeta los colores del tema (Investigar).
-        self.img_course.setFixedSize(80, 80)
+        self.img_course.setFixedSize(56, 56)
         self.img_course.setStyleSheet("background-color: #000; border: 1px solid #555;")
         self.img_course.doubleClicked.connect(self.show_course_info)
         header_layout.addWidget(self.img_course)
-        
+
         # B. Resorte.
         header_layout.addStretch()
-        
+
         # C. Títulos.
         titles_layout = QVBoxLayout()
+        titles_layout.setSpacing(0)
         self.lbl_course_title = QLabel("Ningún curso abierto")
         self.lbl_course_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_chapter_title = QLabel("Abre un curso desde la Biblioteca (Alt + B)")
         self.lbl_chapter_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_media_title = QLabel("")
         self.lbl_media_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        
+
         titles_layout.addWidget(self.lbl_course_title)
         titles_layout.addWidget(self.lbl_chapter_title)
         titles_layout.addWidget(self.lbl_media_title)
-        
+
         header_layout.addLayout(titles_layout)
-        
+
         # D. Resorte.
         header_layout.addStretch()
-        
-        # E. Checkbox.
+
+        # E. Checkbox, progreso del curso y botón de configuración del curso.
         v_chk_wrapper = QVBoxLayout()
+        v_chk_wrapper.setSpacing(3)
         v_chk_wrapper.addStretch()
-        
+
         self.chk_completed = QCheckBox("¿ Completado ?")
         self.chk_completed.setToolTip("Marcar este vídeo/audio como completado. (F5)")
         self.chk_completed.setEnabled(False)
         self.chk_completed.toggled.connect(self._on_completed_toggled)
-        self.chk_completed.setLayoutDirection(Qt.LayoutDirection.LeftToRight) 
-        
+        self.chk_completed.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         v_chk_wrapper.addWidget(self.chk_completed)
+
+        h_progress = QHBoxLayout()
+        h_progress.setSpacing(4)
 
         # Progreso del curso completo (vistos / total).
         self.course_progress = QProgressBar()
@@ -507,16 +519,17 @@ class MainWindow(QMainWindow):
         self.course_progress.setFormat("%v de %m vistos (%p %)")
         self.course_progress.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.course_progress.setToolTip("Progreso del curso")
-        v_chk_wrapper.addWidget(self.course_progress)
+        h_progress.addWidget(self.course_progress)
 
         # Configuración propia del curso (temática, aplicación para prácticas, carpetas...).
-        self.btn_course_settings = QPushButton("Configurar curso")
-        self.btn_course_settings.setToolTip("Temática, aplicación para las prácticas, carpetas de ejercicios, "
-                                            "recursos y directorio de trabajo de este curso. (Alt + K)")
-        self.btn_course_settings.setFixedWidth(170)
+        self.btn_course_settings = QPushButton()
+        self.btn_course_settings.setToolTip("Configurar curso: temática, aplicación para las prácticas, carpetas de "
+                                            "ejercicios, recursos y directorio de trabajo. (Alt + K)")
+        self.btn_course_settings.setFixedSize(24, 20)
         self.btn_course_settings.setEnabled(False)
         self.btn_course_settings.clicked.connect(self.show_course_settings)
-        v_chk_wrapper.addWidget(self.btn_course_settings)
+        h_progress.addWidget(self.btn_course_settings)
+        v_chk_wrapper.addLayout(h_progress)
         v_chk_wrapper.addStretch()
 
         header_layout.addLayout(v_chk_wrapper)
@@ -532,209 +545,144 @@ class MainWindow(QMainWindow):
 
         # Splitter Vertical Derecho.
         self.right_splitter = QSplitter(Qt.Orientation.Vertical)
-        
+
         # --- ZONA DE VIDEO Y CONTROLES --- #
 
         video_full_container = QWidget()
         video_full_layout = QVBoxLayout(video_full_container)
         video_full_layout.setContentsMargins(0,0,0,0)
         video_full_layout.setSpacing(0)
-        
-        # Título sección.
-        h_vid_title = QHBoxLayout()
-        h_vid_title.setContentsMargins(5, 5, 5, 5)
-        h_vid_title.addWidget(QLabel("<b>Reproductor de audio/vídeo</b>"))
-        h_vid_title.addStretch()
-        video_full_layout.addLayout(h_vid_title)
-        
+
         # Label de cuenta regresiva.
         self.countdownLabel = QLabel("")
         self.countdownLabel.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.countdownLabel.setStyleSheet("""
-            background-color: #333; 
+            background-color: #333;
             color: #FFD700; /* Dorado brillante */
-            font-weight: bold; 
-            font-size: 14px; 
-            padding: 8px; 
+            font-weight: bold;
+            font-size: 14px;
+            padding: 8px;
             border-bottom: 2px solid #FFD700;
         """)
         self.countdownLabel.setVisible(False)
         video_full_layout.addWidget(self.countdownLabel)
 
         # Instancia de VideoWidget (clase personalizada).
-        
+
         self.videoWidget = VideoWidget()
         self.videoWidget.setStyleSheet("background-color: black;")
         self.videoWidget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         # Conexión de clics para pausar/pantalla completa.
         self.videoWidget.clicked.connect(self.player.toggle_play_pause)
         self.videoWidget.doubleClicked.connect(self.toggle_fullscreen)
-        video_full_layout.addWidget(self.videoWidget, 1) 
-        
-        # CONTROLES (Play, Stop, Slider, Volumen).
-        
+        video_full_layout.addWidget(self.videoWidget, 1)
+
+        # CONTROLES (Slider + una sola fila de botones).
+        # Todas las funciones de antes siguen aquí, pero como botones con icono (el tooltip indica la acción y su atajo),
+        # para que los controles ocupen ~70 px en lugar de ~170 px.
+
         self.controls_container = QWidget()
         self.controls_container.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
-        self.controls_container.setMaximumHeight(200)
-        
+
         controls_layout = QVBoxLayout(self.controls_container)
-        controls_layout.setContentsMargins(10, 5, 10, 5)
-        controls_layout.setSpacing(5)
-        
+        controls_layout.setContentsMargins(8, 4, 8, 4)
+        controls_layout.setSpacing(2)
+
         # Slider.
         self.slider_seek = QSlider(Qt.Orientation.Horizontal)
         self.slider_seek.setRange(0, 1000)
-        self.slider_seek.setMinimumHeight(30)
+        self.slider_seek.setMinimumHeight(24)
         self.slider_seek.sliderPressed.connect(self._on_slider_pressed)
         self.slider_seek.sliderReleased.connect(self._on_slider_released)
         controls_layout.addWidget(self.slider_seek)
-        
-        # Grid Inferior.
-        lower_controls_layout = QHBoxLayout()
-        lower_controls_layout.setContentsMargins(0, 0, 0, 0)
-        
-        # Izquierda: Tiempo.
-        v_time = QVBoxLayout()
-        self.lbl_time = QLabel("<b>Duración:</b> 00:00 (x1.0) / 00:00")
-        v_time.addWidget(self.lbl_time)
-        v_time.addStretch()
-        lower_controls_layout.addLayout(v_time)
-        
-        lower_controls_layout.addStretch()
-        
-        # Centro: Botones.
-        cluster_layout = QVBoxLayout()
-        cluster_layout.setSpacing(8)
-        
-        # Fila 1: Reproducción.
-        row_c1_container = QHBoxLayout()
-        lbl_rep = QLabel("Reproducción:")
-        lbl_rep.setStyleSheet("font-weight: bold;")
-        lbl_rep.setFixedWidth(100)
-        lbl_rep.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        row_c1_container.addWidget(lbl_rep)
-        
-        row_c1 = QHBoxLayout()
-        row_c1.setSpacing(10)
-        self.btn_prev = QPushButton("Anterior pista")
-        self.btn_prev.setToolTip("Reproducir el vídeo/audio anterior. (Alt + Flecha Izquierda)")
-        self.btn_prev.clicked.connect(self.play_previous)
-        self.btn_rewind = QPushButton("<< 5s")
-        self.btn_rewind.setToolTip("Retroceder 5 segundos. (Flecha Izquierda)")
-        self.btn_rewind.clicked.connect(lambda: self.player.seek_relative(-5000))
-        self.btn_play = QPushButton("Reproducir / Pausar")
-        self.btn_play.setToolTip("Alternar reproducción/pausa. (Barra espaciadora)")
-        self.btn_play.setMinimumWidth(140)
-        self.btn_play.clicked.connect(self.player.toggle_play_pause)
-        self.btn_stop = QPushButton("Detener")
-        self.btn_stop.setToolTip("Detener reproducción.")
-        self.btn_stop.clicked.connect(self.player.stop)
-        self.btn_forward = QPushButton("5s >>")
-        self.btn_forward.setToolTip("Avanzar 5 segundos. (Flecha Derecha)")
-        self.btn_forward.clicked.connect(lambda: self.player.seek_relative(5000))
-        self.btn_next = QPushButton("Siguiente pista")
-        self.btn_next.setToolTip("Reproducir el siguiente vídeo/audio. (Alt + Flecha Derecha)")
-        self.btn_next.clicked.connect(self.play_next)
-        
-        for btn in [self.btn_prev, self.btn_rewind, self.btn_play, self.btn_stop, self.btn_forward, self.btn_next]:
-            row_c1.addWidget(btn)
-        row_c1_container.addLayout(row_c1)
-        cluster_layout.addLayout(row_c1_container)
-        
-        # Fila 2: Opciones.
-        row_c2_container = QHBoxLayout()
-        lbl_opt = QLabel("Opciones:")
-        lbl_opt.setStyleSheet("font-weight: bold;")
-        lbl_opt.setFixedWidth(100)
-        lbl_opt.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        row_c2_container.addWidget(lbl_opt)
 
-        row_c2 = QHBoxLayout()
-        row_c2.setSpacing(10)
-        self.btn_repeat = QPushButton("Repetir indefinidamente")
-        self.btn_repeat.setToolTip("Reproduce automáticamente el mismo audio/vídeo al finalizar. (F9)")
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(4)
+
+        # Izquierda: Tiempo.
+        self.lbl_time = QLabel("<b>Duración:</b> 00:00 (x1.0) / 00:00")
+        self.lbl_time.setMinimumWidth(200)
+        row.addWidget(self.lbl_time)
+        row.addStretch()
+
+        # Centro (1): Reproducción.
+        self.btn_prev = self._control_button("Reproducir el vídeo/audio anterior. (Alt + Flecha Izquierda)", self.play_previous)
+        self.btn_rewind = self._control_button("Retroceder 5 segundos. (Flecha Izquierda)", lambda: self.player.seek_relative(-5000))
+        self.btn_play = self._control_button("Reproducir / Pausar. (Barra espaciadora)", self.player.toggle_play_pause)
+        self.btn_play.setFixedWidth(46)
+        self.btn_stop = self._control_button("Detener reproducción.", self.player.stop)
+        self.btn_forward = self._control_button("Avanzar 5 segundos. (Flecha Derecha)", lambda: self.player.seek_relative(5000))
+        self.btn_next = self._control_button("Reproducir el siguiente vídeo/audio. (Alt + Flecha Derecha)", self.play_next)
+        for btn in (self.btn_prev, self.btn_rewind, self.btn_play, self.btn_stop, self.btn_forward, self.btn_next):
+            row.addWidget(btn)
+        row.addWidget(self._vertical_separator())
+
+        # Centro (2): Opciones.
+        self.btn_repeat = self._control_button("Repetir indefinidamente: vuelve a reproducir el mismo audio/vídeo al finalizar. (F9)")
         self.btn_repeat.setCheckable(True)
         self.btn_repeat.toggled.connect(self.toggle_repeat)
-        self.btn_continuous = QPushButton("Reproducción continua")
-        self.btn_continuous.setToolTip("Reproduce automáticamente el siguiente audio/vídeo. (F10)")
+        self.btn_continuous = self._control_button("Reproducción continua: reproduce automáticamente el siguiente audio/vídeo. (F10)")
         self.btn_continuous.setCheckable(True)
         self.btn_continuous.toggled.connect(self.toggle_continuous)
-        self.btn_fullscreen = QPushButton("Pantalla ampliada")
-        self.btn_fullscreen.setToolTip("Alterna a pantalla ampliada. Doble clic primario en el video también funciona. (F11)")
+        self.btn_fullscreen = self._control_button("Pantalla completa: solo el vídeo; los controles aparecen al mover el ratón. "
+                                                   "Doble clic en el vídeo también funciona. (F11 / Esc para salir)")
         self.btn_fullscreen.setCheckable(True)
         self.btn_fullscreen.clicked.connect(self.toggle_fullscreen)
-        
-        row_c2.addWidget(self.btn_repeat)
-        row_c2.addWidget(self.btn_continuous)
-        row_c2.addWidget(self.btn_fullscreen)
-        row_c2_container.addLayout(row_c2)
-        cluster_layout.addLayout(row_c2_container)
-        
-        # Fila 3: Velocidad.
-        row_c3_container = QHBoxLayout()
-        lbl_vel = QLabel("Velocidad:")
-        lbl_vel.setStyleSheet("font-weight: bold;")
-        lbl_vel.setFixedWidth(100)
-        lbl_vel.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        row_c3_container.addWidget(lbl_vel)
+        self.btn_sidebar = self._control_button("Mostrar / ocultar el panel lateral para ampliar el vídeo. (F6)", self.toggle_sidebar)
+        self.btn_sidebar.setCheckable(True)
+        for btn in (self.btn_repeat, self.btn_continuous, self.btn_fullscreen, self.btn_sidebar):
+            row.addWidget(btn)
+        row.addWidget(self._vertical_separator())
 
-        row_c3 = QHBoxLayout()
-        row_c3.setSpacing(10)
-        btn_slower = QPushButton("Más lento")
-        btn_slower.setToolTip("Disminuir velocidad de reproducción en 0.1x. (Ctrl + -)")
-        btn_slower.clicked.connect(lambda: self.change_speed(-0.1))
-        self.btn_normal_speed = QPushButton("Normal")
-        self.btn_normal_speed.setToolTip("Restablecer velocidad de reproducción a 1.0x. (Ctrl + *)")
-        self.btn_normal_speed.clicked.connect(lambda: self.change_speed(0, reset=True))
-        btn_faster = QPushButton("Más rápido")
-        btn_faster.setToolTip("Aumentar velocidad de reproducción en 0.1x. (Ctrl + +)")
-        btn_faster.clicked.connect(lambda: self.change_speed(0.1))
-        
-        row_c3.addWidget(btn_slower)
-        row_c3.addWidget(self.btn_normal_speed)
-        row_c3.addWidget(btn_faster)
-        row_c3_container.addLayout(row_c3)
-        cluster_layout.addLayout(row_c3_container)
-        
-        lower_controls_layout.addLayout(cluster_layout)
-        lower_controls_layout.addStretch()
-        
-        # Derecha: Volumen.
-        vol_layout = QVBoxLayout()
-        vol_layout.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
-        vol_layout.setContentsMargins(0, 0, 0, 10)
-        
-        lbl_vol = QLabel("Volumen")
-        lbl_vol.setStyleSheet("font-weight: bold;")
-        lbl_vol.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.slider_vol = QSlider(Qt.Orientation.Vertical)
+        # Centro (3): Velocidad ("−  x1.0  +"; el botón central restablece la velocidad normal).
+        btn_slower = self._control_button("Más lento: disminuir la velocidad en 0.1x. (Ctrl + -)", lambda: self.change_speed(-0.1))
+        btn_slower.setText("−")
+        self.btn_normal_speed = self._control_button("Velocidad actual. Clic para volver a la normal (1.0x). (Ctrl + *)",
+                                                     lambda: self.change_speed(0, reset=True))
+        self.btn_normal_speed.setText("x1.0")
+        self.btn_normal_speed.setFixedWidth(46)
+        btn_faster = self._control_button("Más rápido: aumentar la velocidad en 0.1x. (Ctrl + +)", lambda: self.change_speed(0.1))
+        btn_faster.setText("+")
+        for btn in (btn_slower, self.btn_normal_speed, btn_faster):
+            row.addWidget(btn)
+        self.player.rate_changed.connect(lambda rate: self.btn_normal_speed.setText(f"x{rate:.1f}"))
+        row.addStretch()
+
+        # Derecha: Volumen (horizontal).
+        self.lbl_vol_icon = QLabel()
+        self.lbl_vol_icon.setToolTip("Volumen")
+        row.addWidget(self.lbl_vol_icon)
+        self.slider_vol = QSlider(Qt.Orientation.Horizontal)
         self.slider_vol.setRange(0, 100)
         # El valor inicial es el volumen guardado (aplicado al reproductor en el constructor).
         self.slider_vol.setValue(self.player.get_volume())
-        self.slider_vol.setMinimumHeight(100)
+        self.slider_vol.setFixedWidth(110)
         self.slider_vol.setToolTip("Ajustar el volumen de reproducción. (Flecha Arriba / Abajo)")
         self.slider_vol.valueChanged.connect(self.player.set_volume)
-        
-        vol_layout.addWidget(lbl_vol)
-        vol_layout.addWidget(self.slider_vol, alignment=Qt.AlignmentFlag.AlignCenter)
-        lower_controls_layout.addLayout(vol_layout)
-        
-        controls_layout.addLayout(lower_controls_layout)
+        self.slider_vol.valueChanged.connect(lambda v: self.lbl_vol_value.setText(f"{v}%"))
+        row.addWidget(self.slider_vol)
+        self.lbl_vol_value = QLabel(f"{self.slider_vol.value()}%")
+        self.lbl_vol_value.setFixedWidth(36)
+        row.addWidget(self.lbl_vol_value)
+
+        controls_layout.addLayout(row)
         video_full_layout.addWidget(self.controls_container, 0)
 
         # DESCRIPCIÓN Y NOTAS.
-        
+
+        # Apuntes y Descripción comparten espacio en pestañas (antes eran dos paneles apilados que quitaban alto al vídeo).
         self.desc_widget = QWidget()
         desc_layout = QVBoxLayout(self.desc_widget)
-        desc_layout.addWidget(QLabel("<b>Descripción del audio/vídeo:</b>"))
+        desc_layout.setContentsMargins(4, 4, 4, 4)
         # Navegador HTML (enlaces clicables). Su menú contextual sale en español gracias a la traducción de Qt cargada en main.py.
         self.txt_desc = QTextBrowser()
         self.txt_desc.setOpenExternalLinks(True)
         desc_layout.addWidget(self.txt_desc)
-        
+
         self.notes_widget = QWidget()
         notes_layout = QVBoxLayout(self.notes_widget)
-        notes_layout.addWidget(QLabel("<b>Apuntes del audio/vídeo:</b>"))
+        notes_layout.setContentsMargins(4, 4, 4, 4)
         # Editor enriquecido (negrita, colores, resaltado, listas y enlaces con Ctrl + clic).
         self.notes_editor = NotesEditor()
         # 'txt_notes' apunta al área de edición interna (se usa para detectar el foco en los atajos).
@@ -765,30 +713,59 @@ class MainWindow(QMainWindow):
         self.btn_export_notes.clicked.connect(self.show_export_dialog)
         h_notes_btns.addWidget(self.btn_save_notes)
         h_notes_btns.addWidget(self.btn_export_notes)
+        h_notes_btns.addStretch()
         h_notes_btns.addWidget(self.lbl_notes_status)
         notes_layout.addLayout(h_notes_btns)
 
+        self.info_tabs = QTabWidget()
+        self.info_tabs.setDocumentMode(True)
+        self.info_tabs.addTab(self.notes_widget, "Apuntes")
+        self.info_tabs.addTab(self.desc_widget, "Descripción")
+        self.info_tabs.setTabToolTip(0, "Apuntes del audio/vídeo (se guardan solos).")
+        self.info_tabs.setTabToolTip(1, "Descripción del audio/vídeo (archivo .txt con el mismo nombre).")
+
         # Agregar todo al Splitter Derecho.
         self.right_splitter.addWidget(video_full_container) # Video + Controles.
-        self.right_splitter.addWidget(self.desc_widget) # Descripción.
-        self.right_splitter.addWidget(self.notes_widget) # Notas.
-        self.right_splitter.setStretchFactor(0, 10) 
+        self.right_splitter.addWidget(self.info_tabs) # Apuntes / Descripción.
+        self.right_splitter.setStretchFactor(0, 3)
         self.right_splitter.setStretchFactor(1, 1)
-        self.right_splitter.setStretchFactor(2, 1)
+        self.right_splitter.setCollapsible(0, False)
+        self.info_tabs.setMinimumHeight(120)
+        # Reparto inicial (hasta que el usuario mueva la barra, que se recuerda): ~70 % vídeo, ~30 % apuntes.
+        self.right_splitter.setSizes([700, 300])
 
         right_layout.addWidget(self.right_splitter)
-        
+
         # Agregar paneles al Splitter Principal
         self.main_splitter.addWidget(self.left_panel)
         self.main_splitter.addWidget(right_widget)
-        self.main_splitter.setSizes([400, 800])
-        
+        self.main_splitter.setSizes([340, 1020])
+        self.main_splitter.setCollapsible(1, False)
+
         # Filtros de eventos
         self.videoWidget.installEventFilter(self)
         self.tree.installEventFilter(self)
         self.tree.viewport().installEventFilter(self)
-                
+
         self.slider_pressed = False
+
+    # Botón compacto de la barra de controles: solo icono (se asigna en _update_icons); el tooltip explica la acción y su atajo.
+    def _control_button(self, tooltip: str, slot=None) -> QPushButton:
+        btn = QPushButton()
+        btn.setToolTip(tooltip)
+        btn.setFixedSize(36, 30)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        if slot:
+            btn.clicked.connect(slot)
+        return btn
+
+    @staticmethod
+    def _vertical_separator() -> QFrame:
+        sep = QFrame()
+        sep.setFrameShape(QFrame.Shape.VLine)
+        sep.setFrameShadow(QFrame.Shadow.Sunken)
+        sep.setFixedHeight(22)
+        return sep
 
     # =================================================
     # RESTAURAR ESTADO UI (_RESTORE_UI_STATE)
@@ -802,16 +779,16 @@ class MainWindow(QMainWindow):
         if geo_hex:
             geo_bytes = QByteArray.fromHex(geo_hex.encode('utf-8'))
             self.restoreGeometry(geo_bytes)
-            
+
         # 2. Restaurar Splitters
         main_hex = self.data_manager.get_splitter_state("main_splitter")
         if main_hex:
             self.main_splitter.restoreState(QByteArray.fromHex(main_hex.encode('utf-8')))
-            
-        right_hex = self.data_manager.get_splitter_state("right_splitter")
+
+        right_hex = self.data_manager.get_splitter_state(RIGHT_SPLITTER_KEY)
         if right_hex:
             self.right_splitter.restoreState(QByteArray.fromHex(right_hex.encode('utf-8')))
-    
+
     # =================================================
     #   APLICAMOS ESTILOS A LOS TITULOS
     # =================================================
@@ -827,16 +804,16 @@ class MainWindow(QMainWindow):
     # =================================================
     # SLOTS DEL REPRODUCTOR (_ON_PLAYER_...)
     # =================================================
-    
+
     # Estos métodos reciben las señales del PlayerController y actualizan la UI.
-    
+
     # Actualiza el label de tiempo (00:00 / 10:00).
     def _on_player_time_changed(self, current_ms, total_ms):
         if total_ms > 0:
             current_str = format_ms_to_time(current_ms)
             total_str = format_ms_to_time(total_ms)
             rate_str = format_playback_rate(self.player.get_rate())
-            
+
             text = f"<b>Duración:</b> {current_str} ({rate_str}) / {total_str}"
             self.lbl_time.setText(text)
 
@@ -847,11 +824,12 @@ class MainWindow(QMainWindow):
             self.slider_seek.setValue(int(position * 1000))
 
     def _on_player_state_changed(self, is_playing):
-        self.btn_play.setText("Pausa" if is_playing else "Reproducir")
+        # El botón es solo icono: el estado se indica en el tooltip.
+        self.btn_play.setToolTip(("Pausar" if is_playing else "Reproducir") + ". (Barra espaciadora)")
 
     # Lógica a ejecutar cuando termina un video.
     def _on_player_finished(self):
-        
+
         # 1. Modo Repetir.
         if getattr(self, 'repeat_enabled', False):
             self.player.stop()
@@ -862,17 +840,17 @@ class MainWindow(QMainWindow):
         if getattr(self, 'continuous_enabled', False):
             # Buscar siguiente.
             next_item = self._adjacent_media_item(+1)
-            
+
             if next_item:
                 self.next_item_candidate = next_item
                 self.countdown_remaining = 5
-                
+
                 # Configurar Label.
                 self.countdownLabel.setText(
                     f"Reproducción continua: siguiente vídeo/audio en {self.countdown_remaining} segundos..."
                 )
                 self.countdownLabel.setVisible(True)
-                
+
                 # Iniciar Timer.
                 self.countdownTimer.start()
             return
@@ -1011,13 +989,13 @@ class MainWindow(QMainWindow):
         data = item.data(0, Qt.ItemDataRole.UserRole)
         if not data:
             return
-        
+
         item_type = data.get("type")
-        
+
         # Aceptar cualquier tipo de medio.
         if item_type in MEDIA_TYPES:
             self.load_media(data)
-            
+
         elif item_type == "test":
             self.open_test(data)
 
@@ -1027,11 +1005,11 @@ class MainWindow(QMainWindow):
         info = item.data(0, Qt.ItemDataRole.UserRole)
         if not info:
             return
-            
+
         # Verificar que sea un tipo válido (video o audio) OJO Usamos get() para evitar errores si la clave no existe.
         item_type = info.get("type")
         if item_type in MEDIA_TYPES:
-            
+
             # Recuperar ruta de forma segura.
             full_path = get_media_path(info)
             if not full_path: return
@@ -1043,21 +1021,21 @@ class MainWindow(QMainWindow):
             new_state = not current_state
             self.data_manager.set_video_completed(self.course_path, rel_path, new_state)
             self._refresh_progress()
-            
+
             # 2. Pintar de verde/blanco inmediatamente.
             self.tree_manager.update_item_color(item)
-            
+
             # 3. Si justo es el archivo que estoy reproduciendo, mover el checkbox también.
             if self.current_media_info:
                 if get_media_path(self.current_media_info) == full_path:
                     self.chk_completed.blockSignals(True)
                     self.chk_completed.setChecked(new_state)
                     self.chk_completed.blockSignals(False)
-    
+
     # =================================================
     # CARGA DE MEDIOS (LOAD_MEDIA)
     # =================================================
-    
+
     # Es el método clave que orquesta la reproducción de un archivo.
 
     def load_media(self, info):
@@ -1075,11 +1053,11 @@ class MainWindow(QMainWindow):
         self.current_media_info = info
 
         file_path = os.path.normpath(raw_path)
-        
+
         # 2. Cargar y reproducir.
         self.player.load_media(file_path)
         self.player.play()
-        
+
         # 3. Lógica de Títulos (USANDO HELPERS).
         course_name = os.path.basename(self.course_path)
         self.lbl_course_title.setText(f">>>  > {course_name} <  <<<")
@@ -1087,24 +1065,24 @@ class MainWindow(QMainWindow):
         if info.get("type") == "audio":
             raw_chapter = info.get("chapter_title", "...")
             self.lbl_chapter_title.setText(f"* {raw_chapter} *")
-            
+
             filename = os.path.basename(file_path)
             self.lbl_media_title.setText(format_date_name(filename, include_index=False))
-            
+
             self.is_audio_mode = True
             self.videoWidget.set_audio_mode(True)
-            
+
         else:
             chapter_dir_name = os.path.basename(info.get("parent_dir", ""))
-            
+
             # Usamos clean_title_text para quitar "01 - ".
             clean_chapter = clean_title_text(chapter_dir_name)
             self.lbl_chapter_title.setText(f"* {clean_chapter} *")
-            
+
             video_filename = os.path.splitext(os.path.basename(file_path))[0]
             clean_video = clean_title_text(video_filename)
             self.lbl_media_title.setText(clean_video)
-            
+
             self.is_audio_mode = False
             self.videoWidget.set_audio_mode(False)
 
@@ -1125,9 +1103,9 @@ class MainWindow(QMainWindow):
         notes = self.data_manager.get_notes(self.course_path, rel_path)
         self.notes_editor.set_notes(notes)
         self.lbl_notes_status.clear()
-        
+
         # 5. Carga de Descripción: un .txt con el mismo nombre que el medio.
-        self.desc_text = "Sin descripción."
+        self.desc_text = NO_DESCRIPTION
         desc_path = os.path.splitext(file_path)[0] + ".txt"
         if os.path.exists(desc_path):
             try:
@@ -1147,13 +1125,15 @@ class MainWindow(QMainWindow):
 
     # Pinta la descripción como HTML (escapado y con enlaces clicables) con el color de enlace del tema actual.
     def _render_description(self):
+        has_desc = bool(self.desc_text) and self.desc_text != NO_DESCRIPTION
+        self.info_tabs.setTabText(1, "Descripción ●" if has_desc else "Descripción")
         if self.desc_text is None:
             return
         self.txt_desc.setHtml(text_to_html_link(self.desc_text, link_color(self.dark_mode)))
 
     def _on_completed_toggled(self, checked):
         if not self.current_media_info: return
-        
+
         # Recuperar path seguro.
         path = get_media_path(self.current_media_info)
         if not path: return
@@ -1162,7 +1142,7 @@ class MainWindow(QMainWindow):
         rel_path = safe_relpath(path, self.course_path)
         self.data_manager.set_video_completed(self.course_path, rel_path, checked)
         self._refresh_progress()
-        
+
         # Actualizar color en el árbol
         current_item = self.tree.currentItem()
         if current_item:
@@ -1220,11 +1200,11 @@ class MainWindow(QMainWindow):
     # =================================================
     #   FUNCIONALIDADES EXTRA
     # =================================================
-    
+
     def open_test(self, info):
         # 1. Pregunta de confirmación (Restaurada)
         test_name = os.path.splitext(os.path.basename(info["path"]))[0]
-        
+
         if not ask_confirmation(self, "Confirmar evaluación", f"¿Estás seguro de presentar la evaluación: '{test_name}'?"):
             return
 
@@ -1254,9 +1234,9 @@ class MainWindow(QMainWindow):
         # Abrir diálogo pasando el estado actual.
         dlg = PomodoroDialog(self, self.dark_mode, is_running=self.is_pomodoro_active,
                              defaults=self._get_pomodoro_settings())
-        
+
         code = dlg.exec()
-        
+
         # 1. Si el usuario pidió DETENER desde el diálogo.
         if dlg.stop_requested:
             self._stop_pomodoro_and_notify()
@@ -1264,7 +1244,7 @@ class MainWindow(QMainWindow):
 
         # 2. Si el usuario dio ACEPTAR / INICIAR / PAUSAR.
         if code == QDialog.DialogCode.Accepted and dlg.result_data:
-            
+
             if self.is_pomodoro_active:
                 # Si YA está activo, el botón del diálogo actuó como "Pausar/Reanudar".
                 self.pomodoro_logic.toggle()
@@ -1299,8 +1279,8 @@ class MainWindow(QMainWindow):
     # Actualiza el label y guarda el color actual para el parpadeo.
     def _on_pomodoro_tick(self, text, color):
         # Guardamos el color actual en una variable de clase
-        self._current_pomodoro_color = color 
-        
+        self._current_pomodoro_color = color
+
         self.lbl_pomodoro_status.setText(text)
         self.lbl_pomodoro_status.setStyleSheet(f"color: {color}; font-weight: bold; font-size: 11pt;")
 
@@ -1309,14 +1289,14 @@ class MainWindow(QMainWindow):
     # =================================================
 
     # Lógica al terminar una fase (Trabajo/Descanso).
-    
+
     def _on_pomodoro_phase(self, phase_name, is_work_finished):
-        
+
         # Pausar video si corresponde.
         if is_work_finished and self.pomodoro_pause_video:
             if self.player.is_playing():
                 self.player.pause()
-        
+
         # Reproducir sonido Bip (con el reproductor de efectos persistente del PlayerController, para que no se corte).
         sound_path = resource_path(os.path.join("assets", "audio", "bip_pomodoro.wav"))
         if os.path.exists(sound_path):
@@ -1346,15 +1326,15 @@ class MainWindow(QMainWindow):
             self.blink_timer.stop()
             # El texto se actualizará solo con el siguiente tick o resume().
             self.lbl_pomodoro_status.setVisible(True)
-    
+
     # Alterna el color del texto entre transparente y el color original.
 
     def _blink_pomodoro_label(self):
         self.blink_label_visible = not self.blink_label_visible
-        
+
         # Recuperamos el último color conocido o usamos uno por defecto (Rojo).
         color = getattr(self, '_current_pomodoro_color', '#aa0000')
-        
+
         if self.blink_label_visible:
             # TEXTO VISIBLE: Restauramos el color y estilo.
             self.lbl_pomodoro_status.setStyleSheet(f"color: {color}; font-weight: bold; font-size: 11pt;")
@@ -1367,7 +1347,7 @@ class MainWindow(QMainWindow):
         self.blink_timer.stop()
         self.lbl_pomodoro_status.setVisible(True)
         self.lbl_pomodoro_status.setText("")
-    
+
     # Lógica F3: - Si NO está activo -> Inicia (Start) - Si está activo y corriendo -> Pausa - Si está activo y pausado -> Reanuda.
     def _toggle_pomodoro_f3(self):
 
@@ -1379,14 +1359,14 @@ class MainWindow(QMainWindow):
             self.pomodoro_logic.toggle()
 
     # Función para el F4 (Detener + Mensaje).
-    
+
     def _stop_pomodoro_and_notify(self):
         if self.is_pomodoro_active:
             self.pomodoro_logic.stop()
             show_info(self, "Pomodoro", "El temporizador se ha detenido.")
 
     # =================================================
-    #   ACTUALIZACIÓN DE ICONOS DE BOTONES 
+    #   ACTUALIZACIÓN DE ICONOS DE BOTONES
     # =================================================
 
     # Asigna los iconos correctos (blancos o negros) a todos los botones según el tema actual.
@@ -1394,7 +1374,7 @@ class MainWindow(QMainWindow):
     def _update_icons(self):
         suffix = "_dark.svg" if self.dark_mode else "_light.svg"
         base_path = resource_path(os.path.join("assets", "images"))
-        
+
         # Mapeo: {Objeto_Boton: "nombre_archivo_sin_sufijo"}
         icon_map = {
             # Panel Izquierdo
@@ -1405,7 +1385,7 @@ class MainWindow(QMainWindow):
             self.btn_pomodoro: "clock",
             self.btn_theme: "theme",
             self.btn_about: "info",
-            
+
             # Reproductor
             self.btn_prev: "previous",
             self.btn_rewind: "rewind",
@@ -1416,7 +1396,9 @@ class MainWindow(QMainWindow):
             self.btn_repeat: "repeat",
             self.btn_continuous: "forward",
             self.btn_fullscreen: "monitor",
-            
+            self.btn_sidebar: "sidebar",
+            self.btn_course_settings: "settings",
+
             # Notas
             self.btn_save_notes: "save",
             self.btn_export_notes: "export"
@@ -1427,6 +1409,11 @@ class MainWindow(QMainWindow):
             if os.path.exists(full_path):
                 btn.setIcon(QIcon(full_path))
                 btn.setIconSize(QSize(18, 18)) # Tamaño consistente
+        self.btn_course_settings.setIconSize(QSize(14, 14))
+
+        vol_icon = os.path.join(base_path, f"volume{suffix}")
+        if os.path.exists(vol_icon):
+            self.lbl_vol_icon.setPixmap(QIcon(vol_icon).pixmap(18, 18))
 
     # Cambia entre modo Claro y Oscuro, recargando estilos e iconos.
 
@@ -1459,38 +1446,81 @@ class MainWindow(QMainWindow):
     # PANTALLA COMPLETA (TOGGLE_FULLSCREEN)
     # =================================================
 
-    # Oculta los paneles laterales e inferiores para dejar solo el video en pantalla completa.
+    # Deja solo el vídeo a pantalla completa. Los controles y el título aparecen al mover el ratón y se ocultan
+    # (junto con el cursor) tras unos segundos sin moverlo. Esc, F11 o doble clic en el vídeo salen.
+
+    FULLSCREEN_HIDE_MS = 3000
 
     def toggle_fullscreen(self):
         if not self.is_video_fullscreen:
-            # Ocultamos paneles
+            self._sidebar_before_fullscreen = self.left_panel.isVisible()
             self.left_panel.hide()
-            self.desc_widget.hide()
-            self.notes_widget.hide()
-            # OJO no ocultamos self.header_container para que se vea el título.
-            
+            self.info_tabs.hide()
+            self.header_separator.hide()
+
             self.showFullScreen()
             self.is_video_fullscreen = True
             self.btn_fullscreen.setChecked(True)
+
+            # Vigilar el ratón (sondeo de la posición: funciona aunque VLC pinte encima del widget).
+            self._last_cursor_pos = QCursor.pos()
+            self._fs_mouse_timer.start()
+            self._show_fullscreen_controls()
         else:
-            # Restauramos.
-            self.left_panel.show()
-            self.header_container.show()
-            self.desc_widget.show()
-            self.notes_widget.show()
-            
+            self._fs_mouse_timer.stop()
+            self._fs_hide_timer.stop()
+            self._set_fullscreen_controls_visible(True)
+            self.unsetCursor()
+            self.videoWidget.unsetCursor()
+
+            self.left_panel.setVisible(getattr(self, "_sidebar_before_fullscreen", True))
+            self.info_tabs.show()
+            self.header_separator.show()
+
             self.showNormal()
             self.is_video_fullscreen = False
             self.btn_fullscreen.setChecked(False)
 
+    def _set_fullscreen_controls_visible(self, visible: bool):
+        self.header_container.setVisible(visible)
+        self.controls_container.setVisible(visible)
+
+    def _show_fullscreen_controls(self):
+        self._set_fullscreen_controls_visible(True)
+        self.videoWidget.unsetCursor()
+        self._fs_hide_timer.start(self.FULLSCREEN_HIDE_MS)
+
+    def _hide_fullscreen_controls(self):
+        if not self.is_video_fullscreen:
+            return
+        # No ocultar mientras el ratón está sobre los controles o en pausa (para poder usarlos con calma).
+        if self.controls_container.underMouse() or self.header_container.underMouse() or not self.player.is_playing():
+            self._fs_hide_timer.start(self.FULLSCREEN_HIDE_MS)
+            return
+        self._set_fullscreen_controls_visible(False)
+        self.videoWidget.setCursor(Qt.CursorShape.BlankCursor)
+
+    def _poll_fullscreen_mouse(self):
+        pos = QCursor.pos()
+        if pos != self._last_cursor_pos:
+            self._last_cursor_pos = pos
+            self._show_fullscreen_controls()
+
+    # Muestra u oculta el panel lateral (árbol, archivos y ejercicios) para ganar ancho de vídeo. (F6)
+    def toggle_sidebar(self):
+        visible = not self.left_panel.isVisible()
+        self.left_panel.setVisible(visible)
+        self.btn_sidebar.setChecked(not visible)
+        self.data_manager.set_setting("sidebar_hidden", not visible)
+
     def show_about(self):
         AboutDialog(self, self.dark_mode).exec()
-        
+
     def show_options(self):
         OptionsDialog(self, self.data_manager).exec()
 
     # --- LÓGICA DE BOTONES --- #
-    
+
     def toggle_repeat(self, checked):
         self.repeat_enabled = checked
 
@@ -1502,7 +1532,7 @@ class MainWindow(QMainWindow):
             new_rate = 1.0
         else:
             new_rate = round(self.player.get_rate() + delta, 1)
-        
+
         new_rate = max(0.5, min(new_rate, 3.0))
         self.player.set_rate(new_rate)
 
@@ -1544,7 +1574,7 @@ class MainWindow(QMainWindow):
 
         for f in entries:
             full_p = os.path.join(folder, f)
-            
+
             # SECCIÓN EJERCICIOS (Refactorizada con Widget)
             # Las carpetas de ejercicios/prácticas se reconocen por los prefijos configurados en el curso.
             if os.path.isdir(full_p) and f.lower().startswith(self.course_config.prefixes):
@@ -1556,14 +1586,14 @@ class MainWindow(QMainWindow):
                     dark_mode=self.dark_mode,
                     app_name=self.course_config.app_name
                 )
-                
+
                 # CONECTAMOS las señales a nuestros métodos locales.
                 # Usamos lambda para pasar los argumentos necesarios (ruta fuente, ruta padre)
                 ex_widget.on_open_ide_click = lambda p, parent=folder: self.exercise_actions.open_exercises(p, parent, self.course_path)
                 ex_widget.on_copy_click = lambda p, parent=folder: self.exercise_actions.copy_to_work_dir(p, parent, self.course_path)
-                
+
                 self.ex_layout.addWidget(ex_widget)
-                
+
             elif os.path.isfile(full_p):
                 ext = os.path.splitext(f)[1].lower()
                 # if ext not in VIDEO_EXTS and ext not in AUDIO_EXTS and ext != ".test" and not f.endswith(".txt") and not f.endswith(".md"):
@@ -1628,7 +1658,7 @@ class MainWindow(QMainWindow):
     def _safe_shortcut(self, action_callback):
         focus_widget = QApplication.focusWidget()
         if focus_widget in [self.txt_notes, self.txt_desc]:
-            return 
+            return
         action_callback()
 
     # =======================================================================
@@ -1653,9 +1683,9 @@ class MainWindow(QMainWindow):
     # Configura los atajos de teclado globales de la aplicación.
 
     def setup_shortcuts(self):
-        
+
         # --- 1. CONTROL DE REPRODUCCIÓN Y NAVEGACIÓN --- #
-        
+
         # Espacio: Play/Pause (Con validación de escritura)
         self.sc_play = QShortcut(QKeySequence(Qt.Key.Key_Space), self)
         self.sc_play.activated.connect(lambda: self._safe_shortcut(self.player.toggle_play_pause))
@@ -1663,7 +1693,7 @@ class MainWindow(QMainWindow):
         # Flechas Simples: Seek +/- 5 seg (Con validación)
         self.sc_seek_back = QShortcut(QKeySequence(Qt.Key.Key_Left), self)
         self.sc_seek_back.activated.connect(lambda: self._safe_shortcut(lambda: self.player.seek_relative(-5000)))
-        
+
         self.sc_seek_fwd = QShortcut(QKeySequence(Qt.Key.Key_Right), self)
         self.sc_seek_fwd.activated.connect(lambda: self._safe_shortcut(lambda: self.player.seek_relative(5000)))
 
@@ -1672,19 +1702,19 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Alt+Left"), self).activated.connect(self.play_previous)
 
         # --- 2. CONTROL DE VELOCIDAD (Ctrl +, -, *) --- #
-        
+
         # Aumentar velocidad (Ctrl + +) teclado numérico
         QShortcut(QKeySequence("Ctrl++"), self).activated.connect(lambda: self.change_speed(0.1))
-        
+
         # Disminuir velocidad (Ctrl + -)
         QShortcut(QKeySequence("Ctrl+-"), self).activated.connect(lambda: self.change_speed(-0.1))
-        
+
         # Normalizar velocidad (Ctrl + *)
         QShortcut(QKeySequence("Ctrl+*"), self).activated.connect(lambda: self.change_speed(0, reset=True))
 
 
         # --- 3. MENÚS Y OPCIONES (Alt + Letra) --- #
-        
+
         # Alt + K: Configurar el curso abierto
         QShortcut(QKeySequence("Alt+K"), self).activated.connect(self.show_course_settings)
 
@@ -1693,40 +1723,43 @@ class MainWindow(QMainWindow):
 
         # Alt + C: Abrir Curso (carpeta)
         QShortcut(QKeySequence("Alt+C"), self).activated.connect(self.change_course)
-        
+
         # Alt + A: Abrir Audios
         QShortcut(QKeySequence("Alt+A"), self).activated.connect(self.change_audios)
-        
+
         # Alt + O: Opciones
         QShortcut(QKeySequence("Alt+O"), self).activated.connect(self.show_options)
-        
+
         # Alt + P: Ventana Configurar Pomodoro
         QShortcut(QKeySequence("Alt+P"), self).activated.connect(self.show_pomodoro)
-        
+
         # Alt + T: Cambiar Tema (Oscuro/Claro)
         QShortcut(QKeySequence("Alt+T"), self).activated.connect(self.toggle_theme)
 
 
         # --- 4. FUNCIONES "F" (Teclas de Función) --- #
-        
+
         # F1: Acerca de
         QShortcut(QKeySequence(Qt.Key.Key_F1), self).activated.connect(self.show_about)
 
         # F2: Información del Curso
         QShortcut(QKeySequence(Qt.Key.Key_F2), self).activated.connect(self.show_course_info)
-        
+
         # F3: Iniciar Pomodoro (Valores por defecto)
         QShortcut(QKeySequence(Qt.Key.Key_F3), self).activated.connect(self._toggle_pomodoro_f3)
-        
+
         # F4: Detener Pomodoro
         QShortcut(QKeySequence(Qt.Key.Key_F4), self).activated.connect(self._stop_pomodoro_and_notify)
 
         # F5: Marcar la Casilla de Verificación ¿Completado?
         QShortcut(QKeySequence(Qt.Key.Key_F5), self).activated.connect(self.chk_completed.click)
 
+        # F6: Mostrar/ocultar el panel lateral
+        QShortcut(QKeySequence(Qt.Key.Key_F6), self).activated.connect(self.toggle_sidebar)
+
         # F8: Abrir en el IDE (Solo si existe un Directorio "Ejercicio" o "Ejercicios")
         QShortcut(QKeySequence(Qt.Key.Key_F8), self).activated.connect(self._open_current_exercise_shortcut)
-        
+
         # F9: Habilitada/Deshabilita Repetir Indefinidamente.
         QShortcut(QKeySequence(Qt.Key.Key_F9), self).activated.connect(self.btn_repeat.toggle)
 
@@ -1738,11 +1771,11 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence(Qt.Key.Key_Escape), self).activated.connect(self._exit_fullscreen)
 
         # --- 5. UTILIDADES EXTRAS --- #
-        
+
         # Volumen (Flechas Arriba/Abajo)
         self.sc_vol_up = QShortcut(QKeySequence(Qt.Key.Key_Up), self)
         self.sc_vol_up.activated.connect(self._volume_up)
-        
+
         self.sc_vol_down = QShortcut(QKeySequence(Qt.Key.Key_Down), self)
         self.sc_vol_down.activated.connect(self._volume_down)
 
