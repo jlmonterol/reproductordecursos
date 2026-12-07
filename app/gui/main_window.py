@@ -692,9 +692,17 @@ class MainWindow(QMainWindow):
         row.addStretch()
 
         # Derecha: Volumen (horizontal).
-        self.lbl_vol_icon = QLabel()
-        self.lbl_vol_icon.setToolTip(tr("Volumen"))
-        row.addWidget(self.lbl_vol_icon)
+        # Icono del parlante: al pulsarlo silencia y, al pulsarlo de nuevo, vuelve el sonido.
+        self.btn_mute = QPushButton()
+        self.btn_mute.setFlat(True)
+        self.btn_mute.setCheckable(True)
+        self.btn_mute.setFixedSize(28, 26)
+        self.btn_mute.setIconSize(QSize(18, 18))
+        self.btn_mute.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_mute.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_mute.setToolTip(tr("Silenciar / activar el sonido."))
+        self.btn_mute.toggled.connect(self.set_muted)
+        row.addWidget(self.btn_mute)
         self.slider_vol = QSlider(Qt.Orientation.Horizontal)
         self.slider_vol.setRange(0, 100)
         # El valor inicial es el volumen guardado (aplicado al reproductor en el constructor).
@@ -703,6 +711,8 @@ class MainWindow(QMainWindow):
         self.slider_vol.setToolTip(tr("Ajustar el volumen de reproducción. (Flecha Arriba / Abajo)"))
         self.slider_vol.valueChanged.connect(self.player.set_volume)
         self.slider_vol.valueChanged.connect(lambda v: self.lbl_vol_value.setText(f"{v}%"))
+        # Mover el volumen (ratón o flechas) quita el silencio.
+        self.slider_vol.valueChanged.connect(lambda _: self.btn_mute.setChecked(False))
         row.addWidget(self.slider_vol)
         self.lbl_vol_value = QLabel(f"{self.slider_vol.value()}%")
         self.lbl_vol_value.setFixedWidth(36)
@@ -1503,9 +1513,24 @@ class MainWindow(QMainWindow):
             if os.path.exists(tab_icon):
                 self.info_tabs.setTabIcon(index, QIcon(tab_icon))
 
-        vol_icon = os.path.join(base_path, f"volume{suffix}")
+        self._update_mute_icon()
+
+    # Silencia o devuelve el sonido (botón del parlante).
+    def set_muted(self, muted: bool):
+        self.player.set_muted(muted)
+        if self.btn_mute.isChecked() != muted:
+            self.btn_mute.setChecked(muted)
+        self.lbl_vol_value.setEnabled(not muted)
+        self._update_mute_icon()
+
+    def _update_mute_icon(self):
+        suffix = "_dark.svg" if self.dark_mode else "_light.svg"
+        name = "volume_mute" if self.player.is_muted() else "volume"
+        vol_icon = resource_path(os.path.join("assets", "images", f"{name}{suffix}"))
         if os.path.exists(vol_icon):
-            self.lbl_vol_icon.setPixmap(QIcon(vol_icon).pixmap(18, 18))
+            self.btn_mute.setIcon(QIcon(vol_icon))
+        self.btn_mute.setToolTip(tr("Sonido en silencio. Pulsa para activarlo.") if self.player.is_muted()
+                                 else tr("Silenciar el sonido."))
 
     # Cambia entre modo Claro y Oscuro, recargando estilos e iconos.
 

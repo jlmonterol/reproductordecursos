@@ -156,7 +156,7 @@ class StudyDialog(QDialog):
         self.selected_day = self.today
         self.month_ref = self.today.replace(day=1)
         self.period_ref = self.today
-        self.courses = [c for c in data_manager.get_library_courses()]
+        self.courses = data_manager.get_library_courses()
 
         self.setWindowTitle(tr("Estudio: calendario y estadísticas"))
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
@@ -175,9 +175,7 @@ class StudyDialog(QDialog):
         top = QHBoxLayout()
         top.addWidget(QLabel(tr("Curso:")))
         self.cmb_course = QComboBox()
-        self.cmb_course.addItem(tr("Todos los cursos"), "")
-        for c in self.courses:
-            self.cmb_course.addItem(c["name"], c["path"])
+        self._fill_course_combo()
         self.cmb_course.setMinimumWidth(320)
         self.cmb_course.setToolTip(tr("Muestra el tiempo de todos los cursos o solo el de uno. Las metas se comparan con el total."))
         self.cmb_course.currentIndexChanged.connect(lambda *_: self.refresh())
@@ -364,7 +362,7 @@ class StudyDialog(QDialog):
         tv = QVBoxLayout(box_targets)
         self.plan_table = QTableWidget(0, 6)
         self.plan_table.setHorizontalHeaderLabels([tr("Curso"), tr("Progreso"), tr("Fecha objetivo"),
-                                                   tr("Necesitas"), tr("Tu ritmo"), tr("Estado")])
+                                                   tr("Necesitas (vistos)"), tr("Tu ritmo (vistos)"), tr("Estado")])
         self.plan_table.verticalHeader().setVisible(False)
         self.plan_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.plan_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -383,7 +381,7 @@ class StudyDialog(QDialog):
         self.btn_set_target.clicked.connect(self._set_target)
         self.btn_clear_target = QPushButton(tr("Quitar fecha"))
         self.btn_clear_target.clicked.connect(self._clear_target)
-        hint = QLabel(tr("Tu ritmo = vídeos/audios marcados como vistos en los últimos {n} días.", n=st.PACE_DAYS))
+        hint = QLabel(tr("Se calcula con los vídeos/audios marcados como vistos, no con el tiempo. Tu ritmo = vistos en los últimos {n} días.", n=st.PACE_DAYS))
         hint.setStyleSheet("color: gray;")
         for b in (self.btn_set_target, self.btn_clear_target):
             b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -406,9 +404,23 @@ class StudyDialog(QDialog):
     def _goals(self) -> List[int]:
         return [0] * 7 if self.course_filter else self.data_manager.get_study_goals()
 
+    # Lista del filtro de cursos, conservando el curso elegido.
+    def _fill_course_combo(self):
+        current = self.cmb_course.currentData() or ""
+        self.cmb_course.blockSignals(True)
+        self.cmb_course.clear()
+        self.cmb_course.addItem(tr("Todos los cursos"), "")
+        for c in self.courses:
+            self.cmb_course.addItem(c["name"], c["path"])
+        self.cmb_course.setCurrentIndex(max(0, self.cmb_course.findData(current)))
+        self.cmb_course.blockSignals(False)
+
     # Recarga todo (lo llama también la ventana principal mientras se reproduce).
+    # Los cursos se vuelven a leer: su progreso cambia al marcar vídeos como vistos con la ventana abierta.
     def refresh(self):
         self.today = datetime.date.today()
+        self.courses = self.data_manager.get_library_courses()
+        self._fill_course_combo()
         self._load_calendar()
         self._load_day_detail()
         self._load_stats()

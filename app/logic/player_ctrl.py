@@ -68,6 +68,7 @@ class PlayerController(QObject):
 
         # Volumen deseado (0-100). VLC devuelve -1 en audio_get_volume() mientras no hay audio sonando y puede ignorar audio_set_volume() hasta que arranca la salida de audio; por eso guardamos aquí el valor elegido y lo reaplicamos en _update_state.
         self._volume = DEFAULT_VOLUME
+        self._muted = False
 
         # Reproductor secundario para efectos de sonido cortos (ej: bip del Pomodoro).
         # Se mantiene como atributo para que el recolector de basura no lo destruya a mitad del sonido.
@@ -117,7 +118,7 @@ class PlayerController(QObject):
             log.error("Error al iniciar la reproducción en VLC")
             return
             
-        self._player.audio_set_volume(self._volume)
+        self._player.audio_set_volume(self._effective_volume())
         self._timer.start()
         self.play_state_changed.emit(True)
 
@@ -168,7 +169,18 @@ class PlayerController(QObject):
     # Ajusta el volumen del audio (0-100) (Nota: VLC permite valores mayores a 100, aquí se limita).
     def set_volume(self, volume: int):
         self._volume = max(0, min(100, int(volume)))
-        self._player.audio_set_volume(self._volume)
+        self._player.audio_set_volume(self._effective_volume())
+
+    # Silencio: se aplica volumen 0 sin perder el elegido (al quitar el silencio vuelve a sonar igual).
+    def set_muted(self, muted: bool):
+        self._muted = bool(muted)
+        self._player.audio_set_volume(self._effective_volume())
+
+    def is_muted(self) -> bool:
+        return self._muted
+
+    def _effective_volume(self) -> int:
+        return 0 if self._muted else self._volume
 
     # Devuelve el volumen elegido por el usuario (no el de VLC, que vale -1 antes de reproducir).
     def get_volume(self) -> int:
@@ -215,8 +227,8 @@ class PlayerController(QObject):
 
         # Reaplicar el volumen si VLC lo ignoró al arrancar la salida de audio.
         vlc_volume = self._player.audio_get_volume()
-        if vlc_volume >= 0 and vlc_volume != self._volume:
-            self._player.audio_set_volume(self._volume)
+        if vlc_volume >= 0 and vlc_volume != self._effective_volume():
+            self._player.audio_set_volume(self._effective_volume())
 
         # 2. Emitir tiempo y posición para la barra
         current_ms = self._player.get_time()
