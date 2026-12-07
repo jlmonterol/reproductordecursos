@@ -19,6 +19,11 @@ from app.config import VIDEO_EXTS, AUDIO_EXTS
 from app.utils.paths import resource_path
 from app.utils.helpers import format_date_name, safe_relpath, get_media_path, natural_sort_key
 from app.data.data_manager import DataManager
+from app.gui.styles import COMPLETED_GREEN
+from app.gui.widgets.progress_delegate import ProgressDelegate, PROGRESS_ROLE
+
+# Tipos de nodo reproducibles.
+MEDIA_TYPES = ("media", "audio")
 
 # =================================================
 # CLASE COURSETREEMANAGER (GESTOR DEL ÁRBOL)
@@ -38,6 +43,9 @@ class CourseTreeManager:
         self.data_manager = data_manager
         self.dark_mode = dark_mode
         self.course_path = ""
+
+        # Mini barra de progreso en las filas de capítulo.
+        self.tree.setItemDelegate(ProgressDelegate(self.tree))
 
         # Cargar iconos en memoria al iniciar
         self._load_icons()
@@ -83,6 +91,43 @@ class CourseTreeManager:
             iterator += 1
 
     # =================================================
+    # PROGRESO (REFRESH_PROGRESS)
+    # =================================================
+
+    # Recorre el árbol y guarda en cada capítulo/carpeta cuántos de sus medios (incluidos los de subcarpetas) están vistos.
+    # Devuelve (vistos, total) del curso entero. Se llama al construir el árbol y cada vez que cambia un "visto".
+
+    def refresh_progress(self):
+        completed = self.data_manager.get_completed_set(self.course_path)
+
+        def visit(item):
+            data = item.data(0, Qt.ItemDataRole.UserRole)
+            if data and data.get("type") in MEDIA_TYPES:
+                rel = safe_relpath(get_media_path(data), self.course_path)
+                return (1 if rel in completed else 0), 1
+            if data and data.get("type") == "test":
+                return 0, 0
+            done = total = 0
+            for i in range(item.childCount()):
+                d, t = visit(item.child(i))
+                done += d
+                total += t
+            if total:
+                item.setData(0, PROGRESS_ROLE, (done, total))
+                item.setToolTip(0, ProgressDelegate.tooltip_for(done, total))
+            else:
+                item.setData(0, PROGRESS_ROLE, None)
+            return done, total
+
+        done = total = 0
+        for i in range(self.tree.topLevelItemCount()):
+            d, t = visit(self.tree.topLevelItem(i))
+            done += d
+            total += t
+        self.tree.viewport().update()
+        return done, total
+
+    # =================================================
     # CONSTRUIR ÁRBOL DE VIDEOS (BUILD_VIDEO_TREE)
     # =================================================
     
@@ -90,6 +135,8 @@ class CourseTreeManager:
     # Estructura: Raíz -> Capítulos (Carpetas) -> Videos/Tests
 
     def build_video_tree(self, root_path: str):
+        # La ruta del curso es la base de las rutas relativas con las que se consultan los vistos.
+        self.course_path = root_path
         self.tree.clear()
         try:
             entries = sorted(os.listdir(root_path), key=natural_sort_key)
@@ -141,6 +188,7 @@ class CourseTreeManager:
     # Utiliza recursividad para navegar subcarpetas anidadas.
 
     def build_audio_tree(self, root_path: str):
+        self.course_path = root_path
         self.tree.clear()
         root_name = os.path.basename(root_path.rstrip(os.sep))
         # Nodo raíz del curso
@@ -284,5 +332,5 @@ class CourseTreeManager:
         is_done = self.data_manager.is_video_completed(self.course_path, rel_path)
         
         base_color = QColor("white") if self.dark_mode else QColor("black")
-        color = QColor("#00AA00") if is_done else base_color
+        color = QColor(COMPLETED_GREEN) if is_done else base_color
         item.setForeground(0, QBrush(color))

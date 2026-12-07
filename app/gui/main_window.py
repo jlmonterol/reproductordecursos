@@ -21,7 +21,7 @@ from typing import Optional
 
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter,
-    QTreeWidget, QTreeWidgetItemIterator, QLabel, QPushButton, QSlider, QFrame, QCheckBox,
+    QTreeWidget, QTreeWidgetItemIterator, QLabel, QPushButton, QSlider, QFrame, QCheckBox, QProgressBar,
     QTextBrowser, QScrollArea, QFileDialog, QMessageBox,
     QApplication, QSizePolicy, QDialog
 )
@@ -487,6 +487,17 @@ class MainWindow(QMainWindow):
         self.chk_completed.setLayoutDirection(Qt.LayoutDirection.LeftToRight) 
         
         v_chk_wrapper.addWidget(self.chk_completed)
+
+        # Progreso del curso completo (vistos / total).
+        self.course_progress = QProgressBar()
+        self.course_progress.setFixedWidth(170)
+        self.course_progress.setMaximumHeight(16)
+        self.course_progress.setRange(0, 1)
+        self.course_progress.setValue(0)
+        self.course_progress.setFormat("%v de %m vistos (%p %)")
+        self.course_progress.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.course_progress.setToolTip("Progreso del curso")
+        v_chk_wrapper.addWidget(self.course_progress)
         v_chk_wrapper.addStretch()
 
         header_layout.addLayout(v_chk_wrapper)
@@ -831,7 +842,7 @@ class MainWindow(QMainWindow):
         # 2. Modo Continuo CON Countdown.
         if getattr(self, 'continuous_enabled', False):
             # Buscar siguiente.
-            next_item = self._find_next_item_candidate()
+            next_item = self._adjacent_media_item(+1)
             
             if next_item:
                 self.next_item_candidate = next_item
@@ -914,6 +925,11 @@ class MainWindow(QMainWindow):
         self._apply_title_styles()
         self.img_course.load_from_folder(path)
 
+        # Progreso: barras de capítulos y del curso. El total se guarda para la biblioteca.
+        _, total = self._refresh_progress()
+        self.data_manager.set_course_media_count(path, total)
+        self.data_manager.mark_course_opened(path)
+
     # =============================================================
     #   GESTIÓN DEL ÁRBOL Y ARCHIVOS
     # =============================================================
@@ -963,6 +979,7 @@ class MainWindow(QMainWindow):
             current_state = self.data_manager.is_video_completed(self.course_path, rel_path)
             new_state = not current_state
             self.data_manager.set_video_completed(self.course_path, rel_path, new_state)
+            self._refresh_progress()
             
             # 2. Pintar de verde/blanco inmediatamente.
             self.tree_manager.update_item_color(item)
@@ -1081,11 +1098,20 @@ class MainWindow(QMainWindow):
         # Guardar (safe_relpath evita el error si curso y archivo están en unidades distintas).
         rel_path = safe_relpath(path, self.course_path)
         self.data_manager.set_video_completed(self.course_path, rel_path, checked)
+        self._refresh_progress()
         
         # Actualizar color en el árbol
         current_item = self.tree.currentItem()
         if current_item:
             self.tree_manager.update_item_color(current_item)
+
+    # Recalcula las mini barras de los capítulos y la barra del curso. Devuelve (vistos, total).
+    def _refresh_progress(self):
+        done, total = self.tree_manager.refresh_progress()
+        self.course_progress.setRange(0, max(total, 1))
+        self.course_progress.setValue(done)
+        self.course_progress.setVisible(total > 0)
+        return done, total
 
     # =================================================
     # GESTIÓN DE APUNTES (SAVE_NOTES)
