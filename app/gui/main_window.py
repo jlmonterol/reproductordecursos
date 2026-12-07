@@ -40,7 +40,7 @@ from app.logic.player_ctrl import PlayerController
 from app.logic.scanner import CourseScanner
 from app.logic.pomodoro import PomodoroTimer
 from app.logic.library import summarize_course
-from app.logic.course_config import CourseConfig
+from app.logic.course_config import CourseConfig, app_display_name
 from app.logic.study_tracker import StudyTracker
 
 # Widgets y Diálogos Propios
@@ -66,6 +66,9 @@ log = logging.getLogger(__name__)
 
 # El panel derecho pasó de 3 a 2 secciones; con una clave nueva no se aplica la posición guardada de la versión anterior.
 RIGHT_SPLITTER_KEY = "right_splitter_v2"
+
+# Posición de las pestañas de la parte inferior derecha.
+DESC_TAB, NOTES_TAB = 0, 1
 
 NO_DESCRIPTION = "Sin descripción."  # Se traduce al mostrarla (ver _render_description).
 
@@ -730,12 +733,18 @@ class MainWindow(QMainWindow):
         h_notes_btns.addWidget(self.lbl_notes_status)
         notes_layout.addLayout(h_notes_btns)
 
+        # Pestañas: primero la Descripción (abierta por defecto) y después los Apuntes.
+        # Letra más grande y en negrita, con icono, para que se vean bien.
         self.info_tabs = QTabWidget()
         self.info_tabs.setDocumentMode(True)
-        self.info_tabs.addTab(self.notes_widget, tr("Apuntes"))
         self.info_tabs.addTab(self.desc_widget, tr("Descripción"))
-        self.info_tabs.setTabToolTip(0, tr("Apuntes del audio/vídeo (se guardan solos)."))
-        self.info_tabs.setTabToolTip(1, tr("Descripción del audio/vídeo (archivo .txt con el mismo nombre)."))
+        self.info_tabs.addTab(self.notes_widget, tr("Apuntes"))
+        self.info_tabs.setTabToolTip(DESC_TAB, tr("Descripción del audio/vídeo (archivo .txt con el mismo nombre)."))
+        self.info_tabs.setTabToolTip(NOTES_TAB, tr("Apuntes del audio/vídeo (se guardan solos)."))
+        self.info_tabs.setCurrentIndex(DESC_TAB)
+        self.info_tabs.setIconSize(QSize(18, 18))
+        self.info_tabs.setStyleSheet("QTabBar::tab { min-width: 130px; min-height: 30px; padding: 0 14px;"
+                                     " font-size: 10.5pt; font-weight: bold; }")
 
         # Agregar todo al Splitter Derecho.
         self.right_splitter.addWidget(video_full_container) # Video + Controles.
@@ -1140,7 +1149,7 @@ class MainWindow(QMainWindow):
     # Pinta la descripción como HTML (escapado y con enlaces clicables) con el color de enlace del tema actual.
     def _render_description(self):
         has_desc = bool(self.desc_text) and self.desc_text != NO_DESCRIPTION
-        self.info_tabs.setTabText(1, tr("Descripción ●") if has_desc else tr("Descripción"))
+        self.info_tabs.setTabText(DESC_TAB, tr("Descripción ●") if has_desc else tr("Descripción"))
         if self.desc_text is None:
             return
         text = tr(NO_DESCRIPTION) if self.desc_text == NO_DESCRIPTION else self.desc_text
@@ -1426,6 +1435,12 @@ class MainWindow(QMainWindow):
                 btn.setIconSize(QSize(18, 18)) # Tamaño consistente
         self.btn_course_settings.setIconSize(QSize(14, 14))
 
+        # Iconos de las pestañas Descripción / Apuntes.
+        for index, name in ((DESC_TAB, "info"), (NOTES_TAB, "notes")):
+            tab_icon = os.path.join(base_path, f"{name}{suffix}")
+            if os.path.exists(tab_icon):
+                self.info_tabs.setTabIcon(index, QIcon(tab_icon))
+
         vol_icon = os.path.join(base_path, f"volume{suffix}")
         if os.path.exists(vol_icon):
             self.lbl_vol_icon.setPixmap(QIcon(vol_icon).pixmap(18, 18))
@@ -1599,7 +1614,7 @@ class MainWindow(QMainWindow):
                     folder_path=full_p,
                     folder_name=f,
                     dark_mode=self.dark_mode,
-                    app_name=self.course_config.app_name
+                    app_name=self.course_config.app_name or app_display_name(self.data_manager.get_ide_path())
                 )
 
                 # CONECTAMOS las señales a nuestros métodos locales.
@@ -1617,7 +1632,7 @@ class MainWindow(QMainWindow):
                      btn.clicked.connect(lambda ch, p=full_p: QDesktopServices.openUrl(QUrl.fromLocalFile(p)))
                      self.files_layout.addWidget(btn)
 
-    # F8: abre en el IDE la carpeta de ejercicios del capítulo actual (si existe).
+    # F8: abre con la aplicación configurada la carpeta de ejercicios del capítulo actual (si existe).
 
     def _open_current_exercise_shortcut(self):
         if not self.current_media_info:
@@ -1772,7 +1787,7 @@ class MainWindow(QMainWindow):
         # F6: Mostrar/ocultar el panel lateral
         QShortcut(QKeySequence(Qt.Key.Key_F6), self).activated.connect(self.toggle_sidebar)
 
-        # F8: Abrir en el IDE (Solo si existe un Directorio "Ejercicio" o "Ejercicios")
+        # F8: Abrir con la aplicación configurada (solo si el capítulo tiene carpeta de ejercicios/prácticas)
         QShortcut(QKeySequence(Qt.Key.Key_F8), self).activated.connect(self._open_current_exercise_shortcut)
 
         # F9: Habilitada/Deshabilita Repetir Indefinidamente.

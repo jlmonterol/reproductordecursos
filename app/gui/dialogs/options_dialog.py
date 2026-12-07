@@ -1,5 +1,5 @@
 """
-Función: Ventana de configuración para elegir el idioma, la ruta del IDE (editor de código), la carpeta de trabajo y opciones para borrar datos.
+Función: Ventana de configuración para elegir el idioma, la aplicación predeterminada para los ejercicios/prácticas, la carpeta de trabajo y opciones para borrar datos.
 
 """
 
@@ -21,7 +21,7 @@ from app.utils.i18n import tr, LANGUAGES, DEFAULT_LANGUAGE, current_language
 # Ventana para configurar:
 
 # 1. Idioma de la interfaz (se aplica al reiniciar).
-# 2. Ruta del IDE (Editor de código).
+# 2. Aplicación predeterminada para abrir ejercicios/prácticas (editor de código, Blender, Photoshop...).
 # 3. Directorio de Trabajo (donde se copian ejercicios).
 # 4. Acciones de limpieza (Borrar historial, apuntes, etc.).
 
@@ -79,14 +79,16 @@ class OptionsDialog(QDialog):
         ide_group.setFrameShape(QFrame.Shape.StyledPanel)
         ide_layout = QVBoxLayout(ide_group)
 
-        lbl_ide = QLabel(tr("Ruta del IDE (Editor de código):"))
+        lbl_ide = QLabel(tr("Aplicación predeterminada para ejercicios/prácticas:"))
+        lbl_ide.setToolTip(tr("Se usa en los cursos que no tienen una aplicación propia en «Configurar curso».\n"
+                              "Puede ser un editor de código, Blender, Photoshop, Krita..."))
         lbl_ide.setStyleSheet("font-weight: bold;")
         ide_layout.addWidget(lbl_ide)
 
         hbox_ide = QHBoxLayout()
         self.txt_ide = QLabel()
         current_ide = self.data_manager.get_ide_path()
-        self.txt_ide.setText(current_ide if current_ide else tr("No definido (Por defecto: VS Code)"))
+        self.txt_ide.setText(current_ide if current_ide else tr("No definida (se intentará con VS Code)"))
 
         base_txt_style = "border: 1px solid #777; padding: 4px;"
         if not self.dark_mode:
@@ -199,7 +201,7 @@ class OptionsDialog(QDialog):
         else:
             filtro = tr("Todos los archivos (*)")
 
-        path, _ = QFileDialog.getOpenFileName(self, tr("Seleccionar ejecutable"), "", filtro)
+        path, _ = QFileDialog.getOpenFileName(self, tr("Seleccionar aplicación"), "", filtro)
         if path:
             self.data_manager.set_ide_path(path)
             self.txt_ide.setText(path)
@@ -255,6 +257,6 @@ class OptionsDialog(QDialog):
     def confirm_reset_all(self):
         if self._confirm(tr("Restablecer Todo"), tr("¡Se borrará TODO el progreso y configuración!")):
             self.data_manager.reset_all_data()
-            self.txt_ide.setText(tr("No definido (Por defecto: VS Code)"))
+            self.txt_ide.setText(tr("No definida (se intentará con VS Code)"))
             self.txt_work.setText(tr("No definido"))
             QMessageBox.information(self, tr("Reset"), tr("Aplicación restablecida."))

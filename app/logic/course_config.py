@@ -27,6 +27,14 @@ DEFAULT_EXERCISE_PREFIXES = ["ejercicio"]
 # CLASE COURSECONFIG
 # =================================================
 
+# Nombre corto de una aplicación a partir de su ruta ("C:/.../blender.exe" -> "Blender"); "" si no hay.
+def app_display_name(app_path: str) -> str:
+    if not app_path:
+        return ""
+    name = os.path.splitext(os.path.basename(app_path))[0]
+    return name[:1].upper() + name[1:] if name else ""
+
+
 @dataclass
 class CourseConfig:
     subject: str = ""                 # Temática (texto libre: "Programación", "Animación 3D"...)
@@ -63,10 +71,7 @@ class CourseConfig:
     # Nombre corto de la aplicación externa para los botones ("Abrir en Blender"); "" si no hay.
     @property
     def app_name(self) -> str:
-        if not self.app_path:
-            return ""
-        name = os.path.splitext(os.path.basename(self.app_path))[0]
-        return name[:1].upper() + name[1:] if name else ""
+        return app_display_name(self.app_path)
 
     # Ruta absoluta de la carpeta de recursos (o "" si no existe).
     def resources_path(self, course_path: str) -> str:

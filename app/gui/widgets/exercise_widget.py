@@ -80,13 +80,14 @@ class ExerciseWidget(QWidget):
         if os.path.exists(icon_ex):
             btn_open.setIcon(QIcon(icon_ex))
 
-        # 2. Botón Abrir en IDE
-        btn_ide = QPushButton(tr(" Abrir en {app}", app=self.app_name) if self.app_name else tr(" Abrir en el IDE"))
-        btn_ide.setToolTip(tr("Elige dónde abrir los ejercicios. (F8)"))
+        # 2. Botón Abrir con la aplicación configurada (la del curso, la de Opciones o, si no hay ninguna, VS Code).
+        btn_ide = QPushButton(tr(" Abrir en {app}", app=self.app_name) if self.app_name else tr(" Abrir con la aplicación"))
+        btn_ide.setToolTip(tr("Abre la carpeta con la aplicación configurada en «Configurar curso» u «Opciones» "
+                              "(si no hay ninguna, se intenta con VS Code). (F8)"))
         # Llama al callback solo si está definido
         btn_ide.clicked.connect(lambda: self.on_open_ide_click(self.folder_path) if self.on_open_ide_click else None)
 
-        icon_ide = resource_path(os.path.join("assets", "images", f"ide{suffix}"))
+        icon_ide = resource_path(os.path.join("assets", "images", f"app_open{suffix}"))
         if os.path.exists(icon_ide):
             btn_ide.setIcon(QIcon(icon_ide))
 

@@ -62,7 +62,7 @@ class CourseSettingsDialog(QDialog):
 
         # Aplicación externa.
         self.txt_app = QLineEdit(self.config.app_path)
-        self.txt_app.setPlaceholderText(tr("Vacío = el IDE de Opciones (por defecto VS Code)"))
+        self.txt_app.setPlaceholderText(tr("Vacío = la aplicación de Opciones (o VS Code si no hay ninguna)"))
         self.txt_app.setToolTip(tr("Aplicación con la que se abren las carpetas de ejercicios/prácticas de este curso\n"
                                 "(por ejemplo Blender, Photoshop, Krita o tu editor de código)."))
         form.addRow(tr("Aplicación para prácticas:"), self._with_button(self.txt_app, "Seleccionar...", self._pick_app))
