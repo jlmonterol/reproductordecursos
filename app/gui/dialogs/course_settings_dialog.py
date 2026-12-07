@@ -23,8 +23,9 @@ from PyQt6.QtCore import Qt
 
 from app.data.data_manager import DataManager
 from app.logic.course_config import CourseConfig
+from app.utils.i18n import tr
 
-# Sugerencias para el campo "Temática" (se puede escribir cualquier otra).
+# Sugerencias para el campo "Temática" (se puede escribir cualquier otra). Se traducen al mostrarlas.
 SUBJECT_SUGGESTIONS = ["", "Programación", "Diseño gráfico", "Animación", "Modelado 3D", "Fotografía",
                        "Vídeo y edición", "Música", "Idiomas", "Ofimática", "Otro"]
 
@@ -37,7 +38,7 @@ class CourseSettingsDialog(QDialog):
         self.course_path = course_path
         self.config = CourseConfig.load(data_manager, course_path)
 
-        self.setWindowTitle(f"Configurar curso: {course_name or os.path.basename(os.path.normpath(course_path))}")
+        self.setWindowTitle(tr("Configurar curso: {name}", name=course_name or os.path.basename(os.path.normpath(course_path))))
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
         self.setMinimumWidth(620)
         self._setup_ui()
@@ -54,51 +55,51 @@ class CourseSettingsDialog(QDialog):
         # Temática.
         self.cmb_subject = QComboBox()
         self.cmb_subject.setEditable(True)
-        self.cmb_subject.addItems(SUBJECT_SUGGESTIONS)
+        self.cmb_subject.addItems([tr(s) if s else "" for s in SUBJECT_SUGGESTIONS])
         self.cmb_subject.setCurrentText(self.config.subject)
-        self.cmb_subject.setToolTip("Se muestra en la biblioteca. Puedes escribir cualquier temática.")
-        form.addRow("Temática:", self.cmb_subject)
+        self.cmb_subject.setToolTip(tr("Se muestra en la biblioteca. Puedes escribir cualquier temática."))
+        form.addRow(tr("Temática:"), self.cmb_subject)
 
         # Aplicación externa.
         self.txt_app = QLineEdit(self.config.app_path)
-        self.txt_app.setPlaceholderText("Vacío = el IDE de Opciones (por defecto VS Code)")
-        self.txt_app.setToolTip("Aplicación con la que se abren las carpetas de ejercicios/prácticas de este curso\n"
-                                "(por ejemplo Blender, Photoshop, Krita o tu editor de código).")
-        form.addRow("Aplicación para prácticas:", self._with_button(self.txt_app, "Seleccionar...", self._pick_app))
+        self.txt_app.setPlaceholderText(tr("Vacío = el IDE de Opciones (por defecto VS Code)"))
+        self.txt_app.setToolTip(tr("Aplicación con la que se abren las carpetas de ejercicios/prácticas de este curso\n"
+                                "(por ejemplo Blender, Photoshop, Krita o tu editor de código)."))
+        form.addRow(tr("Aplicación para prácticas:"), self._with_button(self.txt_app, "Seleccionar...", self._pick_app))
 
         # Prefijos de carpetas de ejercicios.
         self.txt_prefixes = QLineEdit(", ".join(self.config.exercise_prefixes))
-        self.txt_prefixes.setToolTip("Las carpetas de cada capítulo cuyo nombre empiece por alguno de estos textos\n"
-                                     "se muestran como ejercicios (separados por comas). Ej.: ejercicio, practica, proyecto")
-        form.addRow("Carpetas de ejercicios/prácticas:", self.txt_prefixes)
+        self.txt_prefixes.setToolTip(tr("Las carpetas de cada capítulo cuyo nombre empiece por alguno de estos textos\n"
+                                     "se muestran como ejercicios (separados por comas). Ej.: ejercicio, practica, proyecto"))
+        form.addRow(tr("Carpetas de ejercicios/prácticas:"), self.txt_prefixes)
 
         # Recursos.
         self.txt_resources = QLineEdit(self.config.resources_dir)
-        self.txt_resources.setPlaceholderText("Opcional. Ej.: 00 - Recursos")
-        self.txt_resources.setToolTip("Carpeta con material del curso (plantillas, imágenes, proyectos...).\n"
-                                      "Puede ser relativa a la carpeta del curso. Aparece como botón en 'Archivos relacionados'.")
-        form.addRow("Carpeta de recursos:", self._with_button(self.txt_resources, "Seleccionar...", self._pick_resources))
+        self.txt_resources.setPlaceholderText(tr("Opcional. Ej.: 00 - Recursos"))
+        self.txt_resources.setToolTip(tr("Carpeta con material del curso (plantillas, imágenes, proyectos...).\n"
+                                      "Puede ser relativa a la carpeta del curso. Aparece como botón en 'Archivos relacionados'."))
+        form.addRow(tr("Carpeta de recursos:"), self._with_button(self.txt_resources, "Seleccionar...", self._pick_resources))
 
         # Directorio de trabajo propio.
         self.txt_work = QLineEdit(self.config.work_dir)
-        self.txt_work.setPlaceholderText(f"Vacío = el de Opciones ({self.data_manager.get_work_dir() or 'no definido'})")
-        self.txt_work.setToolTip("Dónde se copian los ejercicios/prácticas de este curso.")
-        form.addRow("Directorio de trabajo:", self._with_button(self.txt_work, "Seleccionar...", self._pick_work))
+        self.txt_work.setPlaceholderText(tr("Vacío = el de Opciones ({dir})", dir=self.data_manager.get_work_dir() or tr("no definido")))
+        self.txt_work.setToolTip(tr("Dónde se copian los ejercicios/prácticas de este curso."))
+        form.addRow(tr("Directorio de trabajo:"), self._with_button(self.txt_work, "Seleccionar...", self._pick_work))
 
         layout.addLayout(form)
 
-        hint = QLabel(f"Carpeta del curso: {self.course_path}")
+        hint = QLabel(tr("Carpeta del curso: {path}", path=self.course_path))
         hint.setStyleSheet("color: gray;")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
         buttons = QHBoxLayout()
-        btn_defaults = QPushButton("Valores por defecto")
+        btn_defaults = QPushButton(tr("Valores por defecto"))
         btn_defaults.clicked.connect(self._reset)
-        btn_save = QPushButton("Guardar")
+        btn_save = QPushButton(tr("Guardar"))
         btn_save.setDefault(True)
         btn_save.clicked.connect(self._save)
-        btn_cancel = QPushButton("Cancelar")
+        btn_cancel = QPushButton(tr("Cancelar"))
         btn_cancel.clicked.connect(self.reject)
         buttons.addWidget(btn_defaults)
         buttons.addStretch()
@@ -123,13 +124,13 @@ class CourseSettingsDialog(QDialog):
     # =================================================
 
     def _pick_app(self):
-        filtro = "Ejecutables (*.exe *.bat *.cmd);;Todos (*.*)" if sys.platform == "win32" else "Todos los archivos (*)"
-        path, _ = QFileDialog.getOpenFileName(self, "Seleccionar aplicación", "", filtro)
+        filtro = tr("Ejecutables (*.exe *.bat *.cmd);;Todos (*.*)") if sys.platform == "win32" else tr("Todos los archivos (*)")
+        path, _ = QFileDialog.getOpenFileName(self, tr("Seleccionar aplicación"), "", filtro)
         if path:
             self.txt_app.setText(path)
 
     def _pick_resources(self):
-        path = QFileDialog.getExistingDirectory(self, "Seleccionar carpeta de recursos", self.course_path)
+        path = QFileDialog.getExistingDirectory(self, tr("Seleccionar carpeta de recursos"), self.course_path)
         if path:
             # Si está dentro del curso se guarda relativa: sigue funcionando aunque el curso cambie de disco.
             try:
@@ -141,7 +142,7 @@ class CourseSettingsDialog(QDialog):
             self.txt_resources.setText(path)
 
     def _pick_work(self):
-        path = QFileDialog.getExistingDirectory(self, "Seleccionar directorio de trabajo", self.txt_work.text() or "")
+        path = QFileDialog.getExistingDirectory(self, tr("Seleccionar directorio de trabajo"), self.txt_work.text() or "")
         if path:
             self.txt_work.setText(path)
 

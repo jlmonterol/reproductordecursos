@@ -13,6 +13,7 @@ import logging
 from PyQt6.QtWidgets import QLabel
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QPixmap
+from app.utils.i18n import tr
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +39,7 @@ class CourseImageLabel(QLabel):
 
     def load_from_folder(self, path: str) -> None:
         self.clear()
-        self.setText("Sin img")
+        self.setText(tr("Sin img"))
 
         try:
             image_files = sorted(f for f in os.listdir(path)

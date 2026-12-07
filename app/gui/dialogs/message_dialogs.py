@@ -20,6 +20,7 @@ from PyQt6.QtCore import Qt
 
 from app.gui.styles import link_color
 from app.utils.helpers import plain_text_to_html_fragment
+from app.utils.i18n import tr
 
 # =================================================
 # AUXILIARES
@@ -71,7 +72,7 @@ def show_info(parent, title: str, text: str) -> None:
     layout.addLayout(_icon_and_text(dlg, QStyle.StandardPixmap.SP_MessageBoxInformation, text, center=True))
     layout.addSpacing(15)
 
-    btn_accept = QPushButton("Aceptar")
+    btn_accept = QPushButton(tr("Aceptar"))
     btn_accept.clicked.connect(dlg.accept)
     layout.addLayout(_centered_buttons(btn_accept))
     dlg.exec()
@@ -88,9 +89,9 @@ def ask_confirmation(parent, title: str, text: str) -> bool:
     layout.addLayout(_icon_and_text(dlg, QStyle.StandardPixmap.SP_MessageBoxQuestion, text, center=False))
     layout.addSpacing(15)
 
-    btn_accept = QPushButton("Aceptar")
+    btn_accept = QPushButton(tr("Aceptar"))
     btn_accept.clicked.connect(dlg.accept)
-    btn_cancel = QPushButton("Cancelar")
+    btn_cancel = QPushButton(tr("Cancelar"))
     btn_cancel.clicked.connect(dlg.reject)
     layout.addLayout(_centered_buttons(btn_accept, btn_cancel))
     return dlg.exec() == QDialog.DialogCode.Accepted
@@ -102,7 +103,7 @@ def ask_confirmation(parent, title: str, text: str) -> bool:
 # Muestra el contenido de info.txt centrado, con los enlaces clicables.
 
 def show_course_info(parent, content: str, dark: bool) -> None:
-    dlg = _base_dialog(parent, "Información del Curso", 0)
+    dlg = _base_dialog(parent, tr("Información del Curso"), 0)
     dlg.resize(500, 240)
 
     layout = QVBoxLayout(dlg)
@@ -129,7 +130,7 @@ def show_course_info(parent, content: str, dark: bool) -> None:
     browser.setStyleSheet(f"QTextBrowser {{ background-color: {bg_color}; border: none; }}")
     layout.addWidget(browser)
 
-    btn_ok = QPushButton("Aceptar")
+    btn_ok = QPushButton(tr("Aceptar"))
     btn_ok.setFixedWidth(100)
     btn_ok.clicked.connect(dlg.accept)
     layout.addLayout(_centered_buttons(btn_ok))
@@ -145,14 +146,14 @@ def show_course_info(parent, content: str, dark: bool) -> None:
 # Devuelve "work", "original" o None si se cancela.
 
 def ask_open_location(parent):
-    dlg = _base_dialog(parent, "¿Qué directorio abrir?", 450)
+    dlg = _base_dialog(parent, tr("¿Qué directorio abrir?"), 450)
     layout = QVBoxLayout(dlg)
-    layout.addWidget(QLabel("<b>Seleccione dónde quiere abrir los ejercicios del capítulo:</b>"))
+    layout.addWidget(QLabel(tr("<b>Seleccione dónde quiere abrir los ejercicios del capítulo:</b>")))
     layout.addSpacing(10)
 
-    rb_work = QRadioButton("Abrir en el directorio de trabajo definido.")
+    rb_work = QRadioButton(tr("Abrir en el directorio de trabajo definido."))
     rb_work.setChecked(True)
-    rb_original = QRadioButton("Abrir en el directorio original del curso.")
+    rb_original = QRadioButton(tr("Abrir en el directorio original del curso."))
     layout.addWidget(rb_work)
     layout.addWidget(rb_original)
     layout.addSpacing(15)

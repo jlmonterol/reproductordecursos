@@ -21,6 +21,7 @@ from app.utils.helpers import format_date_name, safe_relpath, get_media_path, na
 from app.data.data_manager import DataManager
 from app.gui.styles import COMPLETED_GREEN
 from app.gui.widgets.progress_delegate import ProgressDelegate, PROGRESS_ROLE
+from app.utils.i18n import tr
 
 # Tipos de nodo reproducibles.
 MEDIA_TYPES = ("media", "audio")
@@ -278,7 +279,7 @@ class CourseTreeManager:
             if test_files:
                 # Crear sub-nodo "Test/Evaluaciones"
                 root_t = QTreeWidgetItem(parent_item)
-                root_t.setText(0, "Test/Evaluaciones")
+                root_t.setText(0, tr("Test/Evaluaciones"))
                 f = root_t.font(0); f.setItalic(True); root_t.setFont(0, f)
                 
                 for t_file in sorted(test_files, key=natural_sort_key):

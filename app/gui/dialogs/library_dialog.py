@@ -26,6 +26,7 @@ from app.gui.widgets.progress_delegate import ProgressDelegate, PROGRESS_ROLE
 from app.gui.dialogs.message_dialogs import show_info, ask_confirmation
 from app.gui.dialogs.course_settings_dialog import CourseSettingsDialog
 from app.utils.helpers import natural_sort_key
+from app.utils.i18n import tr
 
 # Ajuste donde se guardan las carpetas raíz escaneadas (para "Reescanear").
 LIBRARY_ROOTS_SETTING = "library_roots"
@@ -62,7 +63,7 @@ class LibraryDialog(QDialog):
         self.selected_path = ""
         self.selected_is_audio = False
 
-        self.setWindowTitle("Biblioteca de cursos")
+        self.setWindowTitle(tr("Biblioteca de cursos"))
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
         self.resize(860, 520)
         self._setup_ui()
@@ -76,14 +77,14 @@ class LibraryDialog(QDialog):
         layout = QVBoxLayout(self)
 
         self.txt_filter = QLineEdit()
-        self.txt_filter.setPlaceholderText("Buscar curso por nombre, temática o ubicación...")
+        self.txt_filter.setPlaceholderText(tr("Buscar curso por nombre, temática o ubicación..."))
         self.txt_filter.setClearButtonEnabled(True)
         self.txt_filter.textChanged.connect(self._apply_filter)
         layout.addWidget(self.txt_filter)
 
         self.tree = QTreeWidget()
         self.tree.setColumnCount(COLUMN_COUNT)
-        self.tree.setHeaderLabels(["Curso", "Progreso", "Temática", "Tipo", "Ubicación"])
+        self.tree.setHeaderLabels([tr("Curso"), tr("Progreso"), tr("Temática"), tr("Tipo"), tr("Ubicación")])
         self.tree.setRootIsDecorated(False)
         self.tree.setAlternatingRowColors(True)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -105,25 +106,25 @@ class LibraryDialog(QDialog):
         layout.addWidget(self.lbl_summary)
 
         buttons = QHBoxLayout()
-        btn_add_root = QPushButton("Añadir carpeta de cursos...")
-        btn_add_root.setToolTip("Elige una carpeta que contenga varios cursos; se buscarán todos los que haya dentro.")
+        btn_add_root = QPushButton(tr("Añadir carpeta de cursos..."))
+        btn_add_root.setToolTip(tr("Elige una carpeta que contenga varios cursos; se buscarán todos los que haya dentro."))
         btn_add_root.clicked.connect(self._add_root)
-        btn_add_course = QPushButton("Añadir curso...")
-        btn_add_course.setToolTip("Elige directamente la carpeta raíz de un curso.")
+        btn_add_course = QPushButton(tr("Añadir curso..."))
+        btn_add_course.setToolTip(tr("Elige directamente la carpeta raíz de un curso."))
         btn_add_course.clicked.connect(self._add_course)
-        self.btn_rescan = QPushButton("Reescanear")
-        self.btn_rescan.setToolTip("Vuelve a buscar cursos en las carpetas añadidas (detecta cursos nuevos y cambios).")
+        self.btn_rescan = QPushButton(tr("Reescanear"))
+        self.btn_rescan.setToolTip(tr("Vuelve a buscar cursos en las carpetas añadidas (detecta cursos nuevos y cambios)."))
         self.btn_rescan.clicked.connect(self._rescan)
-        self.btn_settings = QPushButton("Configurar...")
-        self.btn_settings.setToolTip("Temática, aplicación para prácticas y carpetas propias del curso seleccionado.")
+        self.btn_settings = QPushButton(tr("Configurar..."))
+        self.btn_settings.setToolTip(tr("Temática, aplicación para prácticas y carpetas propias del curso seleccionado."))
         self.btn_settings.clicked.connect(self._configure_selected)
-        self.btn_remove = QPushButton("Quitar")
-        self.btn_remove.setToolTip("Quita el curso de la biblioteca. No borra archivos ni tu progreso.")
+        self.btn_remove = QPushButton(tr("Quitar"))
+        self.btn_remove.setToolTip(tr("Quita el curso de la biblioteca. No borra archivos ni tu progreso."))
         self.btn_remove.clicked.connect(self._remove_selected)
-        self.btn_open = QPushButton("Abrir")
+        self.btn_open = QPushButton(tr("Abrir"))
         self.btn_open.setDefault(True)
         self.btn_open.clicked.connect(self._open_selected)
-        btn_close = QPushButton("Cerrar")
+        btn_close = QPushButton(tr("Cerrar"))
         btn_close.clicked.connect(self.reject)
 
         for b in (btn_add_root, btn_add_course, self.btn_rescan, self.btn_settings, self.btn_remove):
@@ -149,7 +150,7 @@ class LibraryDialog(QDialog):
         for c in courses:
             item = _CourseItem(self.tree)
             item.setText(COL_NAME, c["name"])
-            item.setText(COL_TYPE, "Audio" if c["is_audio"] else "Vídeo")
+            item.setText(COL_TYPE, tr("Audio") if c["is_audio"] else tr("Vídeo"))
             item.setText(COL_SUBJECT, c.get("subject", ""))
             item.setText(COL_PATH, c["path"])
             item.setToolTip(COL_PATH, c["path"])
@@ -158,13 +159,13 @@ class LibraryDialog(QDialog):
             total, done = c["total_media"], min(c["done"], c["total_media"])
             if total:
                 pct = round(100 * done / total)
-                item.setText(COL_PROGRESS, f"{done}/{total}  ({pct} %)")
+                item.setText(COL_PROGRESS, f"{done}/{total}  ({pct} %)")  # Solo números: no necesita traducción.
                 item.setData(COL_PROGRESS, PROGRESS_ROLE, (done, total))
                 item.setData(COL_PROGRESS, Qt.ItemDataRole.UserRole, done / total)
                 item.setToolTip(COL_PROGRESS, ProgressDelegate.tooltip_for(done, total))
             chapters = c["structure"].get("chapters", [])
             if chapters:
-                item.setToolTip(COL_NAME, f"{len(chapters)} capítulos\n" +
+                item.setToolTip(COL_NAME, tr("{n} capítulos", n=len(chapters)) + "\n" +
                                 "\n".join(f"• {ch['name']} ({ch['media']})" for ch in chapters[:25]) +
                                 ("\n..." if len(chapters) > 25 else ""))
 
@@ -175,7 +176,7 @@ class LibraryDialog(QDialog):
                 for col in range(COLUMN_COUNT):
                     item.setForeground(col, Qt.GlobalColor.gray)
                     item.setFont(col, font)
-                item.setToolTip(COL_NAME, "No se encuentra la carpeta (¿disco desconectado o curso movido?)")
+                item.setToolTip(COL_NAME, tr("No se encuentra la carpeta (¿disco desconectado o curso movido?)"))
 
             if select_path and os.path.normcase(c["path"]) == os.path.normcase(select_path):
                 to_select = item
@@ -190,8 +191,8 @@ class LibraryDialog(QDialog):
 
         n = len(courses)
         self.lbl_summary.setText(
-            f"{n} curso{'s' if n != 1 else ''} en la biblioteca." if n else
-            "La biblioteca está vacía. Usa «Añadir carpeta de cursos...» para buscar todos los cursos de una carpeta.")
+            (tr("1 curso en la biblioteca.") if n == 1 else tr("{n} cursos en la biblioteca.", n=n)) if n else
+            tr("La biblioteca está vacía. Usa «Añadir carpeta de cursos...» para buscar todos los cursos de una carpeta."))
         self.btn_rescan.setEnabled(bool(self.data_manager.get_setting(LIBRARY_ROOTS_SETTING, [])))
         self._apply_filter(self.txt_filter.text())
         self._update_buttons()
@@ -237,27 +238,27 @@ class LibraryDialog(QDialog):
         course = self._selected_course()
         if not course:
             return
-        if ask_confirmation(self, "Quitar de la biblioteca",
-                            f"¿Quitar «{course['name']}» de la biblioteca?\n\n"
-                            "No se borra ningún archivo ni tu progreso; podrás volver a añadirlo."):
+        if ask_confirmation(self, tr("Quitar de la biblioteca"),
+                            tr("¿Quitar «{name}» de la biblioteca?\n\n"
+                               "No se borra ningún archivo ni tu progreso; podrás volver a añadirlo.", name=course['name'])):
             self.data_manager.remove_library_course(course["path"])
             self._reload()
 
     def _add_course(self):
-        path = QFileDialog.getExistingDirectory(self, "Seleccionar la carpeta raíz del curso",
+        path = QFileDialog.getExistingDirectory(self, tr("Seleccionar la carpeta raíz del curso"),
                                                 self.data_manager.get_last_open_dir())
         if not path:
             return
         summary = summarize_course(path)
         if not summary:
-            show_info(self, "Sin vídeos ni audios",
-                      "No se encontraron vídeos ni audios en esa carpeta ni en sus subcarpetas inmediatas.")
+            show_info(self, tr("Sin vídeos ni audios"),
+                      tr("No se encontraron vídeos ni audios en esa carpeta ni en sus subcarpetas inmediatas."))
             return
         self._store(summary)
         self._reload(summary["path"])
 
     def _add_root(self):
-        path = QFileDialog.getExistingDirectory(self, "Seleccionar la carpeta que contiene tus cursos",
+        path = QFileDialog.getExistingDirectory(self, tr("Seleccionar la carpeta que contiene tus cursos"),
                                                 self.data_manager.get_last_open_dir())
         if not path:
             return
@@ -268,8 +269,8 @@ class LibraryDialog(QDialog):
             self.data_manager.set_setting(LIBRARY_ROOTS_SETTING, roots)
         found = self._scan([path])
         if found is not None:
-            show_info(self, "Biblioteca actualizada",
-                      f"Se encontraron {len(found)} curso{'s' if len(found) != 1 else ''} en:\n{path}")
+            show_info(self, tr("Biblioteca actualizada"),
+                      tr("Se encontraron {n} cursos en:\n{path}", n=len(found), path=path))
             self._reload(found[0]["path"] if found else "")
 
     def _rescan(self):
@@ -279,13 +280,13 @@ class LibraryDialog(QDialog):
 
     # Escanea las raíces mostrando una ventana de progreso que permite cancelar. Devuelve los cursos o None si se canceló.
     def _scan(self, roots):
-        progress = QProgressDialog("Buscando cursos...", "Cancelar", 0, 0, self)
-        progress.setWindowTitle("Biblioteca de cursos")
+        progress = QProgressDialog(tr("Buscando cursos..."), tr("Cancelar"), 0, 0, self)
+        progress.setWindowTitle(tr("Biblioteca de cursos"))
         progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.setMinimumDuration(300)
 
         def on_progress(folder):
-            progress.setLabelText(f"Buscando cursos...\n{folder}")
+            progress.setLabelText(tr("Buscando cursos...") + "\n" + folder)
             QApplication.processEvents()
             if progress.wasCanceled():
                 raise _ScanCancelled()

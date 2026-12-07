@@ -15,6 +15,7 @@ from PyQt6.QtGui import QColor, QPainter, QPalette
 from PyQt6.QtCore import Qt, QRect
 
 from app.gui.styles import COMPLETED_GREEN
+from app.utils.i18n import tr
 
 # Rol donde el gestor del árbol guarda la tupla (vistos, total) de cada capítulo.
 PROGRESS_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -65,4 +66,4 @@ class ProgressDelegate(QStyledItemDelegate):
     @staticmethod
     def tooltip_for(done: int, total: int) -> str:
         pct = round(100 * done / total) if total else 0
-        return f"{done} de {total} vistos ({pct} %)"
+        return tr("{done} de {total} vistos ({pct} %)", done=done, total=total, pct=pct)

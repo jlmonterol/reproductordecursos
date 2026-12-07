@@ -13,6 +13,7 @@ Convierte milisegundos a formato de tiempo "MM:SS", limpia nombres de archivos
 import os
 import re
 import html
+from app.utils.i18n import tr
 
 # =================================================
 # FUNCIÓN FORMAT_MS_TO_TIME (FORMATO DE TIEMPO)
@@ -22,17 +23,17 @@ import html
 
 def format_ms_to_time(ms: int) -> str:
     """Convierte milisegundos a formato MM:SS o HH:MM:SS"""
-    if ms < 0: 
+    if ms < 0:
         ms = 0
-    
+
     total_seconds = int(ms / 1000)
     hours = total_seconds // 3600
     minutes = (total_seconds % 3600) // 60
     seconds = total_seconds % 60
-    
+
     if hours > 0:
         return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
-    
+
     return f"{minutes:02d}:{seconds:02d}"
 
 # =================================================
@@ -105,30 +106,30 @@ def clean_title_text(text: str) -> str:
 
 def format_date_name(filename: str, include_index: bool = True) -> str:
     name_no_ext = os.path.splitext(filename)[0]
-    
+
     # Regex: Detecta
     match = re.match(r'^\s*(\d+\s*-\s*)?(\d{2})-(\d{2})-(\d{4})\s*$', name_no_ext)
-    
+
     if not match:
         return name_no_ext
 
-    prefix = match.group(1) or "" 
+    prefix = match.group(1) or ""
     day = int(match.group(2))
     month = int(match.group(3))
     year = int(match.group(4))
 
     meses = {
-        1: "Enero", 2: "Febrero", 3: "Marzo", 4: "Abril",
-        5: "Mayo", 6: "Junio", 7: "Julio", 8: "Agosto",
-        9: "Septiembre", 10: "Octubre", 11: "Noviembre", 12: "Diciembre"
+        1: tr("Enero"), 2: tr("Febrero"), 3: tr("Marzo"), 4: tr("Abril"),
+        5: tr("Mayo"), 6: tr("Junio"), 7: tr("Julio"), 8: tr("Agosto"),
+        9: tr("Septiembre"), 10: tr("Octubre"), 11: tr("Noviembre"), 12: tr("Diciembre")
     }
     mes_nombre = meses.get(month, str(month))
-    
-    date_str = f"{day:02d} de {mes_nombre} del {year}"
-    
+
+    date_str = tr("{day} de {month} del {year}", day=f"{day:02d}", month=mes_nombre, year=year)
+
     if include_index and prefix:
         return f"{prefix}{date_str}"
-    
+
     return date_str
 
 # =================================================

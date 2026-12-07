@@ -59,13 +59,14 @@ from app.gui.dialogs.message_dialogs import show_info, ask_confirmation, show_co
 from app.gui.exercise_actions import ExerciseActions, find_exercise_folder
 from app.gui.tree_manager import CourseTreeManager
 from app.gui.styles import apply_theme, slider_qss, title_color, time_label_color, link_color
+from app.utils.i18n import tr
 
 log = logging.getLogger(__name__)
 
 # El panel derecho pasó de 3 a 2 secciones; con una clave nueva no se aplica la posición guardada de la versión anterior.
 RIGHT_SPLITTER_KEY = "right_splitter_v2"
 
-NO_DESCRIPTION = "Sin descripción."
+NO_DESCRIPTION = "Sin descripción."  # Se traduce al mostrarla (ver _render_description).
 
 # Tipos de ítem del árbol que son reproducibles ("media" = vídeo, "audio" = grabación).
 MEDIA_TYPES = ("media", "audio")
@@ -278,7 +279,7 @@ class MainWindow(QMainWindow):
 
         if self.countdown_remaining > 0:
             self.countdownLabel.setText(
-                f"Reproducción continua: siguiente vídeo/audio en {self.countdown_remaining} segundos..."
+                tr("Reproducción continua: siguiente vídeo/audio en {n} segundos...", n=self.countdown_remaining)
             )
         else:
             # Tiempo cumplido: Saltar al siguiente.
@@ -352,20 +353,20 @@ class MainWindow(QMainWindow):
 
         # Fila 1 (Biblioteca, Abrir Curso y Abrir Audios).
         row1 = QHBoxLayout()
-        self.btn_library = QPushButton("Biblioteca")
-        self.btn_library.setToolTip("Biblioteca de cursos: todos tus cursos con su progreso. (Alt + B)")
+        self.btn_library = QPushButton(tr("Biblioteca"))
+        self.btn_library.setToolTip(tr("Biblioteca de cursos: todos tus cursos con su progreso. (Alt + B)"))
         self.btn_library.clicked.connect(self.show_library)
 
-        self.btn_open_course = QPushButton("Abrir Curso...")
-        self.btn_open_course.setToolTip("Seleccionar directorio raíz del curso de video. (Alt + C)")
+        self.btn_open_course = QPushButton(tr("Abrir Curso..."))
+        self.btn_open_course.setToolTip(tr("Seleccionar directorio raíz del curso de video. (Alt + C)"))
         self.btn_open_course.clicked.connect(self.change_course)
 
-        self.btn_open_audio = QPushButton("Abrir Audios...")
-        self.btn_open_audio.setToolTip("Seleccionar directorio de grabaciones/audios. (Alt + A)")
+        self.btn_open_audio = QPushButton(tr("Abrir Audios..."))
+        self.btn_open_audio.setToolTip(tr("Seleccionar directorio de grabaciones/audios. (Alt + A)"))
         self.btn_open_audio.clicked.connect(self.change_audios)
 
-        self.btn_options = QPushButton("Opciones")
-        self.btn_options.setToolTip("Opciones y configuración del reproductor. (Alt + O)")
+        self.btn_options = QPushButton(tr("Opciones"))
+        self.btn_options.setToolTip(tr("Opciones y configuración del reproductor. (Alt + O)"))
         self.btn_options.clicked.connect(self.show_options)
 
         row1.addWidget(self.btn_library)
@@ -375,14 +376,14 @@ class MainWindow(QMainWindow):
 
         # Fila 2 Botones (Opciones, Pomodoro, Tema y Acerca de)
         row2 = QHBoxLayout()
-        self.btn_pomodoro = QPushButton("Pomodoro")
-        self.btn_pomodoro.setToolTip("Iniciar temporizador Pomodoro para sesiones de estudio. (Alt + P)")
+        self.btn_pomodoro = QPushButton(tr("Pomodoro"))
+        self.btn_pomodoro.setToolTip(tr("Iniciar temporizador Pomodoro para sesiones de estudio. (Alt + P)"))
         self.btn_pomodoro.clicked.connect(self.show_pomodoro)
-        self.btn_theme = QPushButton("Tema")
-        self.btn_theme.setToolTip("Cambiar entre tema claro y oscuro. (Alt + T)")
+        self.btn_theme = QPushButton(tr("Tema"))
+        self.btn_theme.setToolTip(tr("Cambiar entre tema claro y oscuro. (Alt + T)"))
         self.btn_theme.clicked.connect(self.toggle_theme)
-        self.btn_about = QPushButton("Acerca de")
-        self.btn_about.setToolTip("Información sobre esta aplicación. (F1)")
+        self.btn_about = QPushButton(tr("Acerca de"))
+        self.btn_about.setToolTip(tr("Información sobre esta aplicación. (F1)"))
         self.btn_about.clicked.connect(self.show_about)
         row2.addWidget(self.btn_options)
         row2.addWidget(self.btn_pomodoro)
@@ -392,7 +393,7 @@ class MainWindow(QMainWindow):
         left_layout.addSpacing(10)
 
         # Árbol de Contenidos
-        left_layout.addWidget(QLabel("<b>Explorador de contenido:</b>"))
+        left_layout.addWidget(QLabel(tr("<b>Explorador de contenido:</b>")))
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.itemClicked.connect(self._on_tree_item_clicked)
@@ -403,7 +404,7 @@ class MainWindow(QMainWindow):
         # Áreas de Archivos y Ejercicios (Scroll Areas).
 
         # Archivos del capítulo.
-        left_layout.addWidget(QLabel("<b>Archivos relacionados del Capítulo:</b>"))
+        left_layout.addWidget(QLabel(tr("<b>Archivos relacionados del Capítulo:</b>")))
         self.scroll_files = QScrollArea()
         self.scroll_files.setWidgetResizable(True)
         self.scroll_files.setMinimumHeight(90)
@@ -415,7 +416,7 @@ class MainWindow(QMainWindow):
         left_layout.addSpacing(5)
 
         # Ejercicios.
-        left_layout.addWidget(QLabel("<b>Ejercicios del Capítulo:</b>"))
+        left_layout.addWidget(QLabel(tr("<b>Ejercicios del Capítulo:</b>")))
         self.scroll_exercises = QScrollArea()
         self.scroll_exercises.setWidgetResizable(True)
         self.scroll_exercises.setFixedHeight(70)
@@ -439,12 +440,12 @@ class MainWindow(QMainWindow):
         footer_layout.setSpacing(1)
 
         # Autor, correo y año salen de app/config.py (un único lugar para actualizarlos).
-        lbl_created = QLabel(f"Creado por: <b>{AUTHOR}</b> · {COPYRIGHT_YEAR}")
+        lbl_created = QLabel(tr("Creado por: <b>{author}</b> · {year}", author=AUTHOR, year=COPYRIGHT_YEAR))
         lbl_created.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self.lbl_email = EmailLabel(f"mailto:{CONTACT_EMAIL}?subject={FOOTER_EMAIL_SUBJECT}", CONTACT_EMAIL)
         self.lbl_email.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_email.setToolTip("Se abre tu correo… ¡y espero tu mensaje alegre! ;)")
+        self.lbl_email.setToolTip(tr("Se abre tu correo… ¡y espero tu mensaje alegre! ;)"))
 
         footer_layout.addWidget(lbl_created)
         footer_layout.addWidget(self.lbl_email)
@@ -479,9 +480,9 @@ class MainWindow(QMainWindow):
         # C. Títulos.
         titles_layout = QVBoxLayout()
         titles_layout.setSpacing(0)
-        self.lbl_course_title = QLabel("Ningún curso abierto")
+        self.lbl_course_title = QLabel(tr("Ningún curso abierto"))
         self.lbl_course_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_chapter_title = QLabel("Abre un curso desde la Biblioteca (Alt + B)")
+        self.lbl_chapter_title = QLabel(tr("Abre un curso desde la Biblioteca (Alt + B)"))
         self.lbl_chapter_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_media_title = QLabel("")
         self.lbl_media_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -500,8 +501,8 @@ class MainWindow(QMainWindow):
         v_chk_wrapper.setSpacing(3)
         v_chk_wrapper.addStretch()
 
-        self.chk_completed = QCheckBox("¿ Completado ?")
-        self.chk_completed.setToolTip("Marcar este vídeo/audio como completado. (F5)")
+        self.chk_completed = QCheckBox(tr("¿ Completado ?"))
+        self.chk_completed.setToolTip(tr("Marcar este vídeo/audio como completado. (F5)"))
         self.chk_completed.setEnabled(False)
         self.chk_completed.toggled.connect(self._on_completed_toggled)
         self.chk_completed.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
@@ -516,15 +517,15 @@ class MainWindow(QMainWindow):
         self.course_progress.setMaximumHeight(16)
         self.course_progress.setRange(0, 1)
         self.course_progress.setValue(0)
-        self.course_progress.setFormat("%v de %m vistos (%p %)")
+        self.course_progress.setFormat(tr("%v de %m vistos (%p %)"))
         self.course_progress.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.course_progress.setToolTip("Progreso del curso")
+        self.course_progress.setToolTip(tr("Progreso del curso"))
         h_progress.addWidget(self.course_progress)
 
         # Configuración propia del curso (temática, aplicación para prácticas, carpetas...).
         self.btn_course_settings = QPushButton()
-        self.btn_course_settings.setToolTip("Configurar curso: temática, aplicación para las prácticas, carpetas de "
-                                            "ejercicios, recursos y directorio de trabajo. (Alt + K)")
+        self.btn_course_settings.setToolTip(tr("Configurar curso: temática, aplicación para las prácticas, carpetas de "
+                                            "ejercicios, recursos y directorio de trabajo. (Alt + K)"))
         self.btn_course_settings.setFixedSize(24, 20)
         self.btn_course_settings.setEnabled(False)
         self.btn_course_settings.clicked.connect(self.show_course_settings)
@@ -601,48 +602,48 @@ class MainWindow(QMainWindow):
         row.setSpacing(4)
 
         # Izquierda: Tiempo.
-        self.lbl_time = QLabel("<b>Duración:</b> 00:00 (x1.0) / 00:00")
+        self.lbl_time = QLabel(tr("<b>Duración:</b> 00:00 (x1.0) / 00:00"))
         self.lbl_time.setMinimumWidth(200)
         row.addWidget(self.lbl_time)
         row.addStretch()
 
         # Centro (1): Reproducción.
-        self.btn_prev = self._control_button("Reproducir el vídeo/audio anterior. (Alt + Flecha Izquierda)", self.play_previous)
-        self.btn_rewind = self._control_button("Retroceder 5 segundos. (Flecha Izquierda)", lambda: self.player.seek_relative(-5000))
-        self.btn_play = self._control_button("Reproducir / Pausar. (Barra espaciadora)", self.player.toggle_play_pause)
+        self.btn_prev = self._control_button(tr("Reproducir el vídeo/audio anterior. (Alt + Flecha Izquierda)"), self.play_previous)
+        self.btn_rewind = self._control_button(tr("Retroceder 5 segundos. (Flecha Izquierda)"), lambda: self.player.seek_relative(-5000))
+        self.btn_play = self._control_button(tr("Reproducir / Pausar. (Barra espaciadora)"), self.player.toggle_play_pause)
         self.btn_play.setFixedWidth(46)
-        self.btn_stop = self._control_button("Detener reproducción.", self.player.stop)
-        self.btn_forward = self._control_button("Avanzar 5 segundos. (Flecha Derecha)", lambda: self.player.seek_relative(5000))
-        self.btn_next = self._control_button("Reproducir el siguiente vídeo/audio. (Alt + Flecha Derecha)", self.play_next)
+        self.btn_stop = self._control_button(tr("Detener reproducción."), self.player.stop)
+        self.btn_forward = self._control_button(tr("Avanzar 5 segundos. (Flecha Derecha)"), lambda: self.player.seek_relative(5000))
+        self.btn_next = self._control_button(tr("Reproducir el siguiente vídeo/audio. (Alt + Flecha Derecha)"), self.play_next)
         for btn in (self.btn_prev, self.btn_rewind, self.btn_play, self.btn_stop, self.btn_forward, self.btn_next):
             row.addWidget(btn)
         row.addWidget(self._vertical_separator())
 
         # Centro (2): Opciones.
-        self.btn_repeat = self._control_button("Repetir indefinidamente: vuelve a reproducir el mismo audio/vídeo al finalizar. (F9)")
+        self.btn_repeat = self._control_button(tr("Repetir indefinidamente: vuelve a reproducir el mismo audio/vídeo al finalizar. (F9)"))
         self.btn_repeat.setCheckable(True)
         self.btn_repeat.toggled.connect(self.toggle_repeat)
-        self.btn_continuous = self._control_button("Reproducción continua: reproduce automáticamente el siguiente audio/vídeo. (F10)")
+        self.btn_continuous = self._control_button(tr("Reproducción continua: reproduce automáticamente el siguiente audio/vídeo. (F10)"))
         self.btn_continuous.setCheckable(True)
         self.btn_continuous.toggled.connect(self.toggle_continuous)
-        self.btn_fullscreen = self._control_button("Pantalla completa: solo el vídeo; los controles aparecen al mover el ratón. "
-                                                   "Doble clic en el vídeo también funciona. (F11 / Esc para salir)")
+        self.btn_fullscreen = self._control_button(tr("Pantalla completa: solo el vídeo; los controles aparecen al mover el ratón. "
+                                                   "Doble clic en el vídeo también funciona. (F11 / Esc para salir)"))
         self.btn_fullscreen.setCheckable(True)
         self.btn_fullscreen.clicked.connect(self.toggle_fullscreen)
-        self.btn_sidebar = self._control_button("Mostrar / ocultar el panel lateral para ampliar el vídeo. (F6)", self.toggle_sidebar)
+        self.btn_sidebar = self._control_button(tr("Mostrar / ocultar el panel lateral para ampliar el vídeo. (F6)"), self.toggle_sidebar)
         self.btn_sidebar.setCheckable(True)
         for btn in (self.btn_repeat, self.btn_continuous, self.btn_fullscreen, self.btn_sidebar):
             row.addWidget(btn)
         row.addWidget(self._vertical_separator())
 
         # Centro (3): Velocidad ("−  x1.0  +"; el botón central restablece la velocidad normal).
-        btn_slower = self._control_button("Más lento: disminuir la velocidad en 0.1x. (Ctrl + -)", lambda: self.change_speed(-0.1))
+        btn_slower = self._control_button(tr("Más lento: disminuir la velocidad en 0.1x. (Ctrl + -)"), lambda: self.change_speed(-0.1))
         btn_slower.setText("−")
-        self.btn_normal_speed = self._control_button("Velocidad actual. Clic para volver a la normal (1.0x). (Ctrl + *)",
+        self.btn_normal_speed = self._control_button(tr("Velocidad actual. Clic para volver a la normal (1.0x). (Ctrl + *)"),
                                                      lambda: self.change_speed(0, reset=True))
-        self.btn_normal_speed.setText("x1.0")
+        self.btn_normal_speed.setText(tr("x1.0"))
         self.btn_normal_speed.setFixedWidth(46)
-        btn_faster = self._control_button("Más rápido: aumentar la velocidad en 0.1x. (Ctrl + +)", lambda: self.change_speed(0.1))
+        btn_faster = self._control_button(tr("Más rápido: aumentar la velocidad en 0.1x. (Ctrl + +)"), lambda: self.change_speed(0.1))
         btn_faster.setText("+")
         for btn in (btn_slower, self.btn_normal_speed, btn_faster):
             row.addWidget(btn)
@@ -651,14 +652,14 @@ class MainWindow(QMainWindow):
 
         # Derecha: Volumen (horizontal).
         self.lbl_vol_icon = QLabel()
-        self.lbl_vol_icon.setToolTip("Volumen")
+        self.lbl_vol_icon.setToolTip(tr("Volumen"))
         row.addWidget(self.lbl_vol_icon)
         self.slider_vol = QSlider(Qt.Orientation.Horizontal)
         self.slider_vol.setRange(0, 100)
         # El valor inicial es el volumen guardado (aplicado al reproductor en el constructor).
         self.slider_vol.setValue(self.player.get_volume())
         self.slider_vol.setFixedWidth(110)
-        self.slider_vol.setToolTip("Ajustar el volumen de reproducción. (Flecha Arriba / Abajo)")
+        self.slider_vol.setToolTip(tr("Ajustar el volumen de reproducción. (Flecha Arriba / Abajo)"))
         self.slider_vol.valueChanged.connect(self.player.set_volume)
         self.slider_vol.valueChanged.connect(lambda v: self.lbl_vol_value.setText(f"{v}%"))
         row.addWidget(self.slider_vol)
@@ -690,8 +691,8 @@ class MainWindow(QMainWindow):
         notes_layout.addWidget(self.notes_editor)
 
         h_notes_btns = QHBoxLayout()
-        self.btn_save_notes = QPushButton("Guardar apuntes")
-        self.btn_save_notes.setToolTip("Guardar los apuntes realizados para este audio/vídeo. (Alt + S)")
+        self.btn_save_notes = QPushButton(tr("Guardar apuntes"))
+        self.btn_save_notes.setToolTip(tr("Guardar los apuntes realizados para este audio/vídeo. (Alt + S)"))
         self.btn_save_notes.clicked.connect(self.save_notes)
         self.btn_save_notes.setEnabled(False)
         # El botón se habilita solo cuando hay cambios reales sin guardar.
@@ -708,8 +709,8 @@ class MainWindow(QMainWindow):
         self.lbl_notes_status = QLabel("")
         self.lbl_notes_status.setStyleSheet("color: gray;")
 
-        self.btn_export_notes = QPushButton("Exportar apuntes")
-        self.btn_export_notes.setToolTip("Exporta los apuntes a CSV, HTML o Markdown. (Alt + E)")
+        self.btn_export_notes = QPushButton(tr("Exportar apuntes"))
+        self.btn_export_notes.setToolTip(tr("Exporta los apuntes a CSV, HTML o Markdown. (Alt + E)"))
         self.btn_export_notes.clicked.connect(self.show_export_dialog)
         h_notes_btns.addWidget(self.btn_save_notes)
         h_notes_btns.addWidget(self.btn_export_notes)
@@ -719,10 +720,10 @@ class MainWindow(QMainWindow):
 
         self.info_tabs = QTabWidget()
         self.info_tabs.setDocumentMode(True)
-        self.info_tabs.addTab(self.notes_widget, "Apuntes")
-        self.info_tabs.addTab(self.desc_widget, "Descripción")
-        self.info_tabs.setTabToolTip(0, "Apuntes del audio/vídeo (se guardan solos).")
-        self.info_tabs.setTabToolTip(1, "Descripción del audio/vídeo (archivo .txt con el mismo nombre).")
+        self.info_tabs.addTab(self.notes_widget, tr("Apuntes"))
+        self.info_tabs.addTab(self.desc_widget, tr("Descripción"))
+        self.info_tabs.setTabToolTip(0, tr("Apuntes del audio/vídeo (se guardan solos)."))
+        self.info_tabs.setTabToolTip(1, tr("Descripción del audio/vídeo (archivo .txt con el mismo nombre)."))
 
         # Agregar todo al Splitter Derecho.
         self.right_splitter.addWidget(video_full_container) # Video + Controles.
@@ -814,7 +815,7 @@ class MainWindow(QMainWindow):
             total_str = format_ms_to_time(total_ms)
             rate_str = format_playback_rate(self.player.get_rate())
 
-            text = f"<b>Duración:</b> {current_str} ({rate_str}) / {total_str}"
+            text = tr("<b>Duración:</b> {current} ({rate}) / {total}", current=current_str, rate=rate_str, total=total_str)
             self.lbl_time.setText(text)
 
     # Mueve el slider de progreso automáticamente.
@@ -825,7 +826,7 @@ class MainWindow(QMainWindow):
 
     def _on_player_state_changed(self, is_playing):
         # El botón es solo icono: el estado se indica en el tooltip.
-        self.btn_play.setToolTip(("Pausar" if is_playing else "Reproducir") + ". (Barra espaciadora)")
+        self.btn_play.setToolTip((tr("Pausar") if is_playing else tr("Reproducir")) + tr(". (Barra espaciadora)"))
 
     # Lógica a ejecutar cuando termina un video.
     def _on_player_finished(self):
@@ -847,7 +848,7 @@ class MainWindow(QMainWindow):
 
                 # Configurar Label.
                 self.countdownLabel.setText(
-                    f"Reproducción continua: siguiente vídeo/audio en {self.countdown_remaining} segundos..."
+                    tr("Reproducción continua: siguiente vídeo/audio en {n} segundos...", n=self.countdown_remaining)
                 )
                 self.countdownLabel.setVisible(True)
 
@@ -950,10 +951,10 @@ class MainWindow(QMainWindow):
         self.lbl_chapter_title.setText("...")
         if is_audio:
             self.tree_manager.build_audio_tree(path)
-            self.lbl_media_title.setText("Selecciona un audio")
+            self.lbl_media_title.setText(tr("Selecciona un audio"))
         else:
             self.tree_manager.build_video_tree(path)
-            self.lbl_media_title.setText("Selecciona un vídeo")
+            self.lbl_media_title.setText(tr("Selecciona un vídeo"))
 
         self.is_audio_mode = is_audio
         self.videoWidget.set_audio_mode(is_audio)
@@ -979,7 +980,7 @@ class MainWindow(QMainWindow):
 
     def change_course(self):
         last_dir = self.data_manager.get_last_open_dir()
-        path = QFileDialog.getExistingDirectory(self, "Seleccionar Curso", last_dir)
+        path = QFileDialog.getExistingDirectory(self, tr("Seleccionar Curso"), last_dir)
         if path:
             self._open_course(path)
 
@@ -1126,10 +1127,11 @@ class MainWindow(QMainWindow):
     # Pinta la descripción como HTML (escapado y con enlaces clicables) con el color de enlace del tema actual.
     def _render_description(self):
         has_desc = bool(self.desc_text) and self.desc_text != NO_DESCRIPTION
-        self.info_tabs.setTabText(1, "Descripción ●" if has_desc else "Descripción")
+        self.info_tabs.setTabText(1, tr("Descripción ●") if has_desc else tr("Descripción"))
         if self.desc_text is None:
             return
-        self.txt_desc.setHtml(text_to_html_link(self.desc_text, link_color(self.dark_mode)))
+        text = tr(NO_DESCRIPTION) if self.desc_text == NO_DESCRIPTION else self.desc_text
+        self.txt_desc.setHtml(text_to_html_link(text, link_color(self.dark_mode)))
 
     def _on_completed_toggled(self, checked):
         if not self.current_media_info: return
@@ -1164,12 +1166,12 @@ class MainWindow(QMainWindow):
 
     def save_notes(self):
         if self._write_current_notes():
-            show_info(self, "Guardado", "Los apuntes se han guardado correctamente.")
+            show_info(self, tr("Guardado"), tr("Los apuntes se han guardado correctamente."))
 
     # Cada cambio en el editor reinicia la cuenta atrás del autoguardado.
     def _on_notes_changed(self):
         if self.notes_editor.is_modified() and self.current_media_info:
-            self.lbl_notes_status.setText("Sin guardar…")
+            self.lbl_notes_status.setText(tr("Sin guardar…"))
             self.notes_autosave_timer.start()
 
     def _autosave_notes(self):
@@ -1188,7 +1190,7 @@ class MainWindow(QMainWindow):
         self.data_manager.set_notes(self.course_path, rel_path, self.notes_editor.get_notes())
         self.notes_editor.set_modified(False)
         self.notes_autosave_timer.stop()
-        self.lbl_notes_status.setText(f"Guardado {datetime.datetime.now():%H:%M}")
+        self.lbl_notes_status.setText(tr("Guardado {time}", time=f"{datetime.datetime.now():%H:%M}"))
         return True
 
     # Guarda en silencio los apuntes pendientes; lo llaman el autoguardado, el cambio de medio o de curso y el cierre de la aplicación.
@@ -1205,13 +1207,13 @@ class MainWindow(QMainWindow):
         # 1. Pregunta de confirmación (Restaurada)
         test_name = os.path.splitext(os.path.basename(info["path"]))[0]
 
-        if not ask_confirmation(self, "Confirmar evaluación", f"¿Estás seguro de presentar la evaluación: '{test_name}'?"):
+        if not ask_confirmation(self, tr("Confirmar evaluación"), tr("¿Estás seguro de presentar la evaluación: '{name}'?", name=test_name)):
             return
 
         # 2. Carga y ejecución
         test_data = CourseScanner.load_test_file(info["path"])
         if not test_data:
-            QMessageBox.critical(self, "Error", "El archivo de test es inválido o está vacío.")
+            QMessageBox.critical(self, tr("Error"), tr("El archivo de test es inválido o está vacío."))
             return
 
         # El historial se guarda por la ruta relativa del .test (ej: "02 - Capítulo\Tests\Evaluacion.test"), así dos capítulos con un test del mismo nombre no lo comparten.
@@ -1272,7 +1274,7 @@ class MainWindow(QMainWindow):
         self.is_pomodoro_active = True
 
         # Feedback inicial inmediato.
-        self.lbl_pomodoro_status.setText("¡Pomodoro Iniciado!")
+        self.lbl_pomodoro_status.setText(tr("¡Pomodoro Iniciado!"))
         self._current_pomodoro_color = "#aa0000"
         self.lbl_pomodoro_status.setStyleSheet("color: #aa0000; font-weight: bold; font-size: 11pt;")
 
@@ -1303,14 +1305,14 @@ class MainWindow(QMainWindow):
             self.player.play_effect(sound_path)
 
         # Mostrar mensaje (No bloqueante idealmente, o QDialog simple).
-        msg = "¡Tiempo de estudio terminado!\nToma un descanso." if is_work_finished else "¡Descanso terminado!\n A estudiar."
-        show_info(self, "Pomodoro", f"{phase_name}\n\n{msg}")
+        msg = tr("¡Tiempo de estudio terminado!\nToma un descanso.") if is_work_finished else tr("¡Descanso terminado!\n A estudiar.")
+        show_info(self, tr("Pomodoro"), f"{phase_name}\n\n{msg}")
 
     def _on_pomodoro_finished(self):
         self.is_pomodoro_active = False
-        self.lbl_pomodoro_status.setText("¡Sesión completada!")
+        self.lbl_pomodoro_status.setText(tr("¡Sesión completada!"))
         self.lbl_pomodoro_status.setStyleSheet("color: #0000aa; font-weight: bold; font-size: 11pt;") # Azul final
-        show_info(self, "Felicidades", "Has completado todos los ciclos del Pomodoro.")
+        show_info(self, tr("Felicidades"), tr("Has completado todos los ciclos del Pomodoro."))
 
     # --- NUEVOS MÉTODOS PARA PARPADEO Y PAUSA --- #
 
@@ -1320,7 +1322,7 @@ class MainWindow(QMainWindow):
         if is_paused:
             # Iniciar parpadeo.
             self.blink_timer.start()
-            self.lbl_pomodoro_status.setText(self.lbl_pomodoro_status.text() + " (PAUSADO)")
+            self.lbl_pomodoro_status.setText(self.lbl_pomodoro_status.text() + tr(" (PAUSADO)"))
         else:
             # Detener parpadeo y restaurar visibilidad.
             self.blink_timer.stop()
@@ -1363,7 +1365,7 @@ class MainWindow(QMainWindow):
     def _stop_pomodoro_and_notify(self):
         if self.is_pomodoro_active:
             self.pomodoro_logic.stop()
-            show_info(self, "Pomodoro", "El temporizador se ha detenido.")
+            show_info(self, tr("Pomodoro"), tr("El temporizador se ha detenido."))
 
     # =================================================
     #   ACTUALIZACIÓN DE ICONOS DE BOTONES
@@ -1554,7 +1556,7 @@ class MainWindow(QMainWindow):
     def _add_resources_button(self):
         resources = self.course_config.resources_path(self.course_path) if self.course_path else ""
         if resources:
-            btn = QPushButton(" Recursos del curso")
+            btn = QPushButton(tr(" Recursos del curso"))
             btn.setToolTip(resources)
             icon = resource_path(os.path.join("assets", "images", f"folder{'_dark' if self.dark_mode else '_light'}.svg"))
             if os.path.exists(icon):
@@ -1637,9 +1639,9 @@ class MainWindow(QMainWindow):
                 with open(info_path, "r", encoding="utf-8") as f:
                     content = f.read()
             except (OSError, UnicodeDecodeError):
-                content = "Error al leer el archivo info.txt"
+                content = tr("Error al leer el archivo info.txt")
         else:
-            content = "No se encontró el archivo info.txt en la raíz del curso."
+            content = tr("No se encontró el archivo info.txt en la raíz del curso.")
 
         show_course_info_dialog(self, content, self.dark_mode)
 
@@ -1647,7 +1649,7 @@ class MainWindow(QMainWindow):
 
     def change_audios(self):
         last_dir = self.data_manager.get_last_open_dir()
-        path = QFileDialog.getExistingDirectory(self, "Seleccionar Directorio de Audios", last_dir)
+        path = QFileDialog.getExistingDirectory(self, tr("Seleccionar Directorio de Audios"), last_dir)
         if path:
             self._open_course(path, force_audio=True)
 

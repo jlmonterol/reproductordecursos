@@ -21,6 +21,7 @@ from app.logic.file_manager import FileManager
 from app.logic.course_config import CourseConfig, DEFAULT_EXERCISE_PREFIXES
 from app.gui.dialogs.message_dialogs import show_info, ask_open_location
 from app.utils.helpers import natural_sort_key
+from app.utils.i18n import tr
 
 # Prefijos por defecto de las carpetas que se consideran "ejercicios" dentro de un capítulo (cada curso puede definir los suyos).
 EXERCISE_PREFIXES = tuple(DEFAULT_EXERCISE_PREFIXES)
@@ -65,9 +66,9 @@ class ExerciseActions:
     def open_path_in_ide(self, path: str, course_path: str = "") -> None:
         app_path = CourseConfig.load(self.data_manager, course_path).app_path if course_path else ""
         if not FileManager.open_in_ide(path, app_path, self.data_manager.get_ide_path()):
-            QMessageBox.warning(self.parent, "Aplicación no encontrada",
-                                "No se pudo abrir la aplicación ni un editor de código.\n"
-                                "Configúrala en 'Configurar curso' o en 'Opciones'.")
+            QMessageBox.warning(self.parent, tr("Aplicación no encontrada"),
+                                tr("No se pudo abrir la aplicación ni un editor de código.\n"
+                                "Configúrala en 'Configurar curso' o en 'Opciones'."))
 
     # Pregunta si abrir la carpeta original o la de trabajo. Si se elige la de trabajo y aún no tiene archivos, ofrece copiarlos primero.
     def open_exercises(self, exercises_path: str, chapter_dir: str, course_path: str) -> None:
@@ -80,7 +81,7 @@ class ExerciseActions:
 
         target_path = self._work_target_path(course_path, chapter_dir)
         if not target_path:
-            QMessageBox.warning(self.parent, "Aviso", "No has configurado un Directorio de Trabajo en Opciones.")
+            QMessageBox.warning(self.parent, tr("Aviso"), tr("No has configurado un Directorio de Trabajo en Opciones."))
             return
 
         if FileManager.target_exists_and_not_empty(target_path):
@@ -88,12 +89,12 @@ class ExerciseActions:
             return
 
         msg_box = QMessageBox(self.parent)
-        msg_box.setWindowTitle("Archivos no encontrados")
-        msg_box.setText("No ha copiado los ejercicios a su directorio de trabajo.")
-        msg_box.setInformativeText("¿Desea copiarlos ahora mismo?")
+        msg_box.setWindowTitle(tr("Archivos no encontrados"))
+        msg_box.setText(tr("No ha copiado los ejercicios a su directorio de trabajo."))
+        msg_box.setInformativeText(tr("¿Desea copiarlos ahora mismo?"))
         msg_box.setIcon(QMessageBox.Icon.Question)
-        btn_yes = msg_box.addButton("Copiar", QMessageBox.ButtonRole.AcceptRole)
-        msg_box.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
+        btn_yes = msg_box.addButton(tr("Copiar"), QMessageBox.ButtonRole.AcceptRole)
+        msg_box.addButton(tr("Cancelar"), QMessageBox.ButtonRole.RejectRole)
         msg_box.exec()
 
         if msg_box.clickedButton() == btn_yes and self.copy_to_work_dir(exercises_path, chapter_dir, course_path):
@@ -107,9 +108,9 @@ class ExerciseActions:
     def copy_to_work_dir(self, source_path: str, chapter_dir: str, course_path: str) -> bool:
         target_path = self._work_target_path(course_path, chapter_dir)
         if not target_path:
-            QMessageBox.warning(self.parent, "Configuración Faltante",
-                                "No has definido un 'Directorio de Trabajo' válido en Opciones.\n"
-                                "Por favor configúralo antes de copiar.")
+            QMessageBox.warning(self.parent, tr("Configuración Faltante"),
+                                tr("No has definido un 'Directorio de Trabajo' válido en Opciones.\n"
+                                "Por favor configúralo antes de copiar."))
             return False
 
         backup_name = None
@@ -119,40 +120,40 @@ class ExerciseActions:
             try:
                 backup_name = FileManager.create_backup(target_path)
             except OSError as e:
-                QMessageBox.critical(self.parent, "Error de Backup",
-                                     "No se pudo crear el respaldo de los archivos existentes.\n"
-                                     "La operación se ha cancelado para proteger tus datos.\n\n"
-                                     f"Error: {e}")
+                QMessageBox.critical(self.parent, tr("Error de Backup"),
+                                     tr("No se pudo crear el respaldo de los archivos existentes.\n"
+                                        "La operación se ha cancelado para proteger tus datos.") +
+                                     "\n\n" + tr("Error: {error}", error=e))
                 return False
 
         try:
             FileManager.copy_directory_content(source_path, target_path)
         except OSError as e:
-            QMessageBox.critical(self.parent, "Error de Copia", f"No se pudo copiar: {e}")
+            QMessageBox.critical(self.parent, tr("Error de Copia"), tr("No se pudo copiar: {error}", error=e))
             return False
 
-        final_msg = "Ejercicios copiados correctamente."
+        final_msg = tr("Ejercicios copiados correctamente.")
         if backup_name:
-            final_msg += f"\n\n(Tus archivos anteriores se guardaron en la carpeta: '{backup_name}')"
-        show_info(self.parent, "Éxito", final_msg)
+            final_msg += "\n\n" + tr("(Tus archivos anteriores se guardaron en la carpeta: '{name}')", name=backup_name)
+        show_info(self.parent, tr("Éxito"), final_msg)
         return True
 
     def _confirm_overwrite(self, target_path: str) -> bool:
         msg = QMessageBox(self.parent)
-        msg.setWindowTitle("Archivos existentes detectados")
+        msg.setWindowTitle(tr("Archivos existentes detectados"))
         msg.setIcon(QMessageBox.Icon.Warning)
-        msg.setText(f"Ya existen archivos en el directorio destino:\n\n{target_path}")
+        msg.setText(tr("Ya existen archivos en el directorio destino:") + "\n\n" + target_path)
         msg.setInformativeText(
-            "¿Qué desea hacer?\n\n"
+            tr("¿Qué desea hacer?\n\n"
             "• Sobrescribir (Crear Backup): Mueve tus archivos actuales a una carpeta de respaldo y copia los nuevos.\n"
-            "• Cancelar: No hace nada."
+            "• Cancelar: No hace nada.")
         )
         # Forzar un ancho mínimo para que la ruta no quede cortada.
         layout = msg.layout()
         layout.addItem(QSpacerItem(600, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding),
                        layout.rowCount(), 0, 1, layout.columnCount())
 
-        btn_backup = msg.addButton("Sobrescribir (Con Backup)", QMessageBox.ButtonRole.AcceptRole)
-        msg.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
+        btn_backup = msg.addButton(tr("Sobrescribir (Con Backup)"), QMessageBox.ButtonRole.AcceptRole)
+        msg.addButton(tr("Cancelar"), QMessageBox.ButtonRole.RejectRole)
         msg.exec()
         return msg.clickedButton() == btn_backup

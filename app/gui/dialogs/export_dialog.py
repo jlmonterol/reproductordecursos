@@ -23,6 +23,7 @@ from app.data.data_manager import DataManager
 from app.utils.helpers import safe_relpath, clean_title_text
 from app.utils.notes_format import (note_to_plain_text, note_to_markdown,
                                     note_to_html_fragment, is_note_empty)
+from app.utils.i18n import tr, current_language
 
 # Formatos disponibles: clave -> (texto del filtro del diálogo de guardado, extensión).
 EXPORT_FORMATS = {
@@ -59,18 +60,18 @@ class ExportNotesDialog(QDialog):
     # =================================================
 
     def setup_ui(self):
-        self.setWindowTitle("Exportación de apuntes")
+        self.setWindowTitle(tr("Exportación de apuntes"))
         self.resize(460, 280)
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
 
         layout = QVBoxLayout(self)
 
         # --- Alcance --- #
-        scope_box = QGroupBox("¿Qué apuntes desea exportar?")
+        scope_box = QGroupBox(tr("¿Qué apuntes desea exportar?"))
         scope_layout = QVBoxLayout(scope_box)
-        self.rb_current = QRadioButton("Únicamente los apuntes del presente audio/vídeo.")
-        self.rb_course = QRadioButton("Todos los apuntes del presente curso.")
-        self.rb_all = QRadioButton("Todos los apuntes del aplicativo (Global).")
+        self.rb_current = QRadioButton(tr("Únicamente los apuntes del presente audio/vídeo."))
+        self.rb_course = QRadioButton(tr("Todos los apuntes del presente curso."))
+        self.rb_all = QRadioButton(tr("Todos los apuntes del aplicativo (Global)."))
 
         if self.video_path:
             self.rb_current.setChecked(True)
@@ -87,11 +88,11 @@ class ExportNotesDialog(QDialog):
         layout.addWidget(scope_box)
 
         # --- Formato --- #
-        format_box = QGroupBox("Formato del archivo")
+        format_box = QGroupBox(tr("Formato del archivo"))
         format_layout = QVBoxLayout(format_box)
-        self.rb_csv = QRadioButton("CSV: texto sin formato, para abrir en Excel u hojas de cálculo.")
-        self.rb_html = QRadioButton("HTML: conserva negritas, colores, listas y enlaces (se abre en el navegador).")
-        self.rb_md = QRadioButton("Markdown: conserva el formato básico y los enlaces (Obsidian, Notion, GitHub...).")
+        self.rb_csv = QRadioButton(tr("CSV: texto sin formato, para abrir en Excel u hojas de cálculo."))
+        self.rb_html = QRadioButton(tr("HTML: conserva negritas, colores, listas y enlaces (se abre en el navegador)."))
+        self.rb_md = QRadioButton(tr("Markdown: conserva el formato básico y los enlaces (Obsidian, Notion, GitHub...)."))
         self.rb_csv.setChecked(True)
         for rb in (self.rb_csv, self.rb_html, self.rb_md):
             format_layout.addWidget(rb)
@@ -100,9 +101,9 @@ class ExportNotesDialog(QDialog):
 
         # --- Botones centrados --- #
         btn_layout = QHBoxLayout()
-        btn_export = QPushButton("Exportar")
+        btn_export = QPushButton(tr("Exportar"))
         btn_export.clicked.connect(self.export_action)
-        btn_cancel = QPushButton("Cancelar")
+        btn_cancel = QPushButton(tr("Cancelar"))
         btn_cancel.clicked.connect(self.reject)
 
         btn_layout.addStretch()
@@ -157,18 +158,19 @@ class ExportNotesDialog(QDialog):
     def export_action(self):
         rows = self._collect_rows()
         if not rows:
-            QMessageBox.information(self, "Información", "No hay apuntes para exportar.")
+            QMessageBox.information(self, tr("Información"), tr("No hay apuntes para exportar."))
             return
 
         fmt = "html" if self.rb_html.isChecked() else "md" if self.rb_md.isChecked() else "csv"
         filter_text, ext = EXPORT_FORMATS[fmt]
+        filter_text = tr(filter_text)
 
-        default_name = "Apuntes"
+        default_name = tr("Apuntes")
         if not self.rb_all.isChecked() and self.course_path:
-            default_name = f"Apuntes - {os.path.basename(os.path.normpath(self.course_path))}"
+            default_name = f"{tr('Apuntes')} - {os.path.basename(os.path.normpath(self.course_path))}"
         start_path = os.path.join(self.data_manager.get_last_open_dir(), default_name + ext)
 
-        path, _ = QFileDialog.getSaveFileName(self, "Guardar apuntes", start_path, filter_text)
+        path, _ = QFileDialog.getSaveFileName(self, tr("Guardar apuntes"), start_path, filter_text)
         if not path:
             return
         if not path.lower().endswith(ext):
@@ -181,10 +183,10 @@ class ExportNotesDialog(QDialog):
                 self._write_html(path, rows)
             else:
                 self._write_markdown(path, rows)
-            QMessageBox.information(self, "Éxito", "Exportación completada.")
+            QMessageBox.information(self, tr("Éxito"), tr("Exportación completada."))
             self.accept()
         except OSError as e:
-            QMessageBox.critical(self, "Error", f"Fallo al guardar: {e}")
+            QMessageBox.critical(self, tr("Error"), tr("Fallo al guardar: {error}", error=e))
 
     # =================================================
     # ESCRITORES POR FORMATO
@@ -194,7 +196,7 @@ class ExportNotesDialog(QDialog):
     def _write_csv(self, path, rows):
         with open(path, 'w', newline='', encoding='utf-8-sig') as f:
             writer = csv.writer(f, delimiter=';')
-            writer.writerow(["Curso", "Capítulo", "Archivo", "Apuntes"])
+            writer.writerow([tr("Curso"), tr("Capítulo"), tr("Archivo"), tr("Apuntes")])
             for r in rows:
                 writer.writerow([r["course"], r["chapter"], r["file"], note_to_plain_text(r["note"])])
 
@@ -212,11 +214,12 @@ class ExportNotesDialog(QDialog):
             parts.append(f'<div class="nota">{note_to_html_fragment(r["note"])}</div>')
 
         date_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+        footer = html.escape(tr("Exportado el {date} desde el Reproductor de Cursos.", date=date_str))
         document = f"""<!DOCTYPE html>
-<html lang="es">
+<html lang="{current_language()}">
 <head>
 <meta charset="utf-8">
-<title>Apuntes - Reproductor de Cursos</title>
+<title>{html.escape(tr("Apuntes - Reproductor de Cursos"))}</title>
 <style>
   body {{ font-family: 'Segoe UI', Arial, sans-serif; max-width: 900px; margin: 2em auto; padding: 0 1em; line-height: 1.5; }}
   h1 {{ border-bottom: 2px solid #3a8ee6; padding-bottom: .2em; }}
@@ -228,7 +231,7 @@ class ExportNotesDialog(QDialog):
 </head>
 <body>
 {chr(10).join(parts)}
-<p class="pie">Exportado el {date_str} desde el Reproductor de Cursos.</p>
+<p class="pie">{footer}</p>
 </body>
 </html>
 """

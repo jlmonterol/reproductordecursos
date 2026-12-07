@@ -32,6 +32,7 @@ from app.gui.main_window import MainWindow
 
 # Importar DataManager para acceder a la configuración antes de la ventana principal.
 from app.data.data_manager import DataManager
+from app.utils.i18n import tr, set_language
 
 # =================================================
 # FUNCIÓN PRINCIPAL (MAIN)
@@ -39,23 +40,29 @@ from app.data.data_manager import DataManager
 
 # Punto de entrada de la aplicación.
 
-# 1. Configura la aplicación Qt (traducción de Qt e icono).
-# 2. Abre los datos del usuario y avisa si estaban dañados.
+# 1. Abre los datos del usuario, fija el idioma y configura la aplicación Qt (traducción de Qt e icono).
+# 2. Avisa si los datos estaban dañados.
 # 3. Muestra la ventana principal (y la bienvenida, solo la primera vez).
 # 4. Reabre el último curso o, si no hay ninguno, la biblioteca.
 
 def main():
     # Qt 6 ya escala automáticamente en pantallas de alta resolución (QT_AUTO_SCREEN_SCALE_FACTOR era de Qt 5).
     app = QApplication(sys.argv)
-    
+
+    # 1. Datos del usuario (se crean una sola vez y se entregan a la ventana principal).
+    data_manager = DataManager()
+
+    # Idioma de la interfaz: debe fijarse ANTES de crear cualquier ventana (los textos se traducen al construirlas).
+    language = set_language(data_manager.get_setting("language", "es"))
+
     # Metadatos de la instancia de la aplicación.
-    app.setApplicationName("Reproductor de Cursos")
+    app.setApplicationName(tr("Reproductor de Cursos"))
     app.setOrganizationName("JLMLSoft")
 
-    # Traducción al español de los textos propios de Qt (menús contextuales de los campos de texto, botones "OK/Cancel" de los diálogos estándar, selector de color...).
+    # Traducción de los textos propios de Qt al idioma elegido (menús contextuales de los campos de texto, botones "OK/Cancel" de los diálogos estándar, selector de color...).
     # Se guarda la referencia en 'app' para que el traductor no sea destruido por el recolector de basura.
     app._qt_translator = QTranslator(app)
-    if app._qt_translator.load(QLocale("es"), "qtbase", "_",
+    if app._qt_translator.load(QLocale(language), "qtbase", "_",
                                QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
         app.installTranslator(app._qt_translator)
 
@@ -64,17 +71,14 @@ def main():
     if os.path.exists(icon_path):
         app.setWindowIcon(QIcon(icon_path))
 
-    # 1. Datos del usuario (se crean una sola vez y se entregan a la ventana principal).
-    data_manager = DataManager()
-
     # Si el archivo de datos estaba dañado, avisar y decir dónde quedó la copia.
     if data_manager.recovered_backup_path:
         QMessageBox.warning(
-            None, "Datos de usuario dañados",
-            "No se pudo leer el archivo de datos (progreso, apuntes y configuración), "
-            "por lo que la aplicación empezará con datos vacíos.\n\n"
-            "Se guardó una copia del archivo dañado en:\n"
-            f"{data_manager.recovered_backup_path}"
+            None, tr("Datos de usuario dañados"),
+            tr("No se pudo leer el archivo de datos (progreso, apuntes y configuración), "
+               "por lo que la aplicación empezará con datos vacíos.\n\n"
+               "Se guardó una copia del archivo dañado en:") + "\n" +
+            str(data_manager.recovered_backup_path)
         )
 
     # 2. La ventana principal se abre directamente (ya no se exige elegir una carpeta antes).
@@ -84,15 +88,15 @@ def main():
     # 3. Bienvenida: solo la primera vez que se usa la aplicación.
     if not data_manager.get_setting("welcome_shown", False):
         QMessageBox.information(
-            window, "¡Bienvenido(a)!",
-            "¡Hola! ¡Bienvenido(a) al Reproductor de Cursos!\n\n"
+            window, tr("¡Bienvenido(a)!"),
+            tr("¡Hola! ¡Bienvenido(a) al Reproductor de Cursos!\n\n"
             "Esta aplicación ha sido desarrollada íntegramente en Python, con la biblioteca "
             "PyQt6 y la librería multimedia VLC.\n\n"
             "En la Biblioteca (Alt + B) puedes añadir la carpeta donde guardas tus cursos: "
             "se encontrarán todos los que haya dentro y se recordarán con su progreso. "
             "También puedes abrir un curso suelto con «Abrir Curso...» o una carpeta de "
             "grabaciones con «Abrir Audios...».\n\n"
-            "¡Que lo disfrutes!"
+            "¡Que lo disfrutes!")
         )
         data_manager.set_setting("welcome_shown", True)
 

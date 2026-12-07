@@ -15,6 +15,7 @@ import json
 from typing import Optional, Dict, Any
 
 from app.config import VIDEO_EXTS
+from app.utils.i18n import tr
 
 # =================================================
 # CLASE COURSESCANNER (LECTOR DE ESTRUCTURA/TESTS)
@@ -49,9 +50,9 @@ class CourseScanner:
     # =================================================
     # CARGAR ARCHIVO DE TEST (LOAD_TEST_FILE)
     # =================================================
-    
+
     # Lee un archivo .test, valida su estructura JSON, normaliza los datos (asegurando que existan preguntas, respuestas y puntajes) y devuelve un diccionario limpio listo para ser usado por la interfaz gráfica.
-    
+
     @staticmethod
     def load_test_file(test_path: str) -> Optional[Dict[str, Any]]:
         if not os.path.exists(test_path):
@@ -76,7 +77,7 @@ class CourseScanner:
         for q in questions_raw:
             if not isinstance(q, dict):
                 continue
-            
+
             # Asegurar estructura de respuestas.
             answers_raw = q.get("answers", [])
             answers = []
@@ -87,7 +88,7 @@ class CourseScanner:
                         answers.append(str(a.get("text", "")))
                     else:
                         answers.append(str(a))
-            
+
             # Rellenar si faltan respuestas para evitar crash por índice.
             while len(answers) < 2:
                 answers.append("")
@@ -108,7 +109,7 @@ class CourseScanner:
         final_msg_fail = data.get("final_message_fail") or data.get("final_message", "")
 
         return {
-            "title": data.get("title", "Evaluación"),
+            "title": data.get("title", tr("Evaluación")),
             "final_message_pass": final_msg_pass,
             "final_message_fail": final_msg_fail,
             "num_questions_to_run": int(data.get("num_questions_to_run", len(normalized_questions))),

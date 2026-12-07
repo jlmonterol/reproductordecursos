@@ -28,8 +28,9 @@ from app.utils.helpers import (
     URL_TRAILING_PUNCTUATION, url_to_href, plain_text_to_html_fragment
 )
 from app.utils.notes_format import note_to_html, is_note_empty
+from app.utils.i18n import tr
 
-# Colores predefinidos para el texto y el resaltado (nombre visible, color).
+# Colores predefinidos para el texto y el resaltado (nombre visible, color). El nombre se traduce al crear el menú.
 TEXT_COLORS = [
     ("Rojo", "#d32f2f"), ("Naranja", "#ef6c00"), ("Verde", "#2e7d32"),
     ("Azul", "#1565c0"), ("Morado", "#6a1b9a"), ("Gris", "#757575"),
@@ -62,7 +63,7 @@ class LinkDialog(QDialog):
 
     def __init__(self, parent=None, text: str = "", url: str = ""):
         super().__init__(parent)
-        self.setWindowTitle("Insertar enlace")
+        self.setWindowTitle(tr("Insertar enlace"))
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
         self.setMinimumWidth(420)
 
@@ -70,8 +71,8 @@ class LinkDialog(QDialog):
         self.txt_text = QLineEdit(text)
         self.txt_url = QLineEdit(url)
         self.txt_url.setPlaceholderText("https://...")
-        form.addRow("Texto a mostrar:", self.txt_text)
-        form.addRow("Dirección (URL):", self.txt_url)
+        form.addRow(tr("Texto a mostrar:"), self.txt_text)
+        form.addRow(tr("Dirección (URL):"), self.txt_url)
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         btns.accepted.connect(self.accept)
@@ -98,7 +99,7 @@ class RichNotesEdit(QTextEdit):
         self.setAcceptRichText(True)
         self.setMouseTracking(True)
         self.viewport().setMouseTracking(True)
-        self.setPlaceholderText("Escribe aquí tus apuntes. Las direcciones web se convierten en enlaces (Ctrl + clic para abrirlos).")
+        self.setPlaceholderText(tr("Escribe aquí tus apuntes. Las direcciones web se convierten en enlaces (Ctrl + clic para abrirlos)."))
 
     # --- Color de enlace según el tema actual --- #
 
@@ -213,7 +214,7 @@ class RichNotesEdit(QTextEdit):
         self.viewport().setCursor(
             Qt.CursorShape.PointingHandCursor if (over_link and ctrl) else Qt.CursorShape.IBeamCursor
         )
-        self.setToolTip("Ctrl + clic para abrir el enlace" if over_link else "")
+        self.setToolTip(tr("Ctrl + clic para abrir el enlace") if over_link else "")
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
@@ -234,19 +235,19 @@ class RichNotesEdit(QTextEdit):
         href = self.anchorAt(event.pos())
 
         menu.addSeparator()
-        act_plain = menu.addAction("Pegar como texto sin formato")
+        act_plain = menu.addAction(tr("Pegar como texto sin formato"))
         act_plain.setEnabled(bool(QApplication.clipboard().text()))
         act_plain.triggered.connect(self.paste_as_plain_text)
 
         menu.addSeparator()
         if href:
-            menu.addAction("Abrir enlace").triggered.connect(lambda: QDesktopServices.openUrl(QUrl(href)))
-            menu.addAction("Copiar dirección del enlace").triggered.connect(
+            menu.addAction(tr("Abrir enlace")).triggered.connect(lambda: QDesktopServices.openUrl(QUrl(href)))
+            menu.addAction(tr("Copiar dirección del enlace")).triggered.connect(
                 lambda: QApplication.clipboard().setText(href))
-            menu.addAction("Editar enlace...").triggered.connect(lambda: self.edit_link(event.pos()))
-            menu.addAction("Quitar enlace").triggered.connect(lambda: self.remove_link(event.pos()))
+            menu.addAction(tr("Editar enlace...")).triggered.connect(lambda: self.edit_link(event.pos()))
+            menu.addAction(tr("Quitar enlace")).triggered.connect(lambda: self.remove_link(event.pos()))
         else:
-            menu.addAction("Insertar enlace...").triggered.connect(lambda: self.edit_link())
+            menu.addAction(tr("Insertar enlace...")).triggered.connect(lambda: self.edit_link())
 
         menu.exec(event.globalPos())
 
@@ -368,33 +369,33 @@ class NotesEditor(QWidget):
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(1)
 
-        self.btn_bold = self._tool_button("B", "Negrita (Ctrl+B)", self.toggle_bold, True)
+        self.btn_bold = self._tool_button(tr("B"), tr("Negrita (Ctrl+B)"), self.toggle_bold, True)
         f = self.btn_bold.font(); f.setBold(True); self.btn_bold.setFont(f)
 
-        self.btn_italic = self._tool_button("I", "Cursiva (Ctrl+I)", self.toggle_italic, True)
+        self.btn_italic = self._tool_button(tr("I"), tr("Cursiva (Ctrl+I)"), self.toggle_italic, True)
         f = self.btn_italic.font(); f.setItalic(True); self.btn_italic.setFont(f)
 
-        self.btn_underline = self._tool_button("U", "Subrayado (Ctrl+U)", self.toggle_underline, True)
+        self.btn_underline = self._tool_button(tr("U"), tr("Subrayado (Ctrl+U)"), self.toggle_underline, True)
         f = self.btn_underline.font(); f.setUnderline(True); self.btn_underline.setFont(f)
 
         # Color de texto (menú con colores predefinidos).
-        self.btn_color = self._tool_button("A", "Color del texto")
+        self.btn_color = self._tool_button(tr("A"), tr("Color del texto"))
         f = self.btn_color.font(); f.setBold(True); self.btn_color.setFont(f)
         self.btn_color.setStyleSheet("QToolButton { color: #d32f2f; }")
         self.btn_color.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.btn_color.setMenu(self._build_color_menu(TEXT_COLORS, self.set_text_color,
-                                                      "Color predeterminado", self.clear_text_color))
+                                                      tr("Color predeterminado"), self.clear_text_color))
 
         # Resaltado (color de fondo).
-        self.btn_highlight = self._tool_button("Resaltar", "Resaltar texto")
+        self.btn_highlight = self._tool_button(tr("Resaltar"), tr("Resaltar texto"))
         self.btn_highlight.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.btn_highlight.setMenu(self._build_color_menu(HIGHLIGHT_COLORS, self.set_highlight,
-                                                          "Sin resaltado", self.clear_highlight))
+                                                          tr("Sin resaltado"), self.clear_highlight))
 
-        self.btn_bullets = self._tool_button("• Lista", "Lista con viñetas", self.toggle_bullets, True)
-        self.btn_numbers = self._tool_button("1. Lista", "Lista numerada", self.toggle_numbers, True)
-        self.btn_link = self._tool_button("Enlace", "Insertar o editar enlace (Ctrl+K)", lambda: self.edit.edit_link())
-        self.btn_clear = self._tool_button("Quitar formato", "Quitar el formato del texto seleccionado", self.clear_format)
+        self.btn_bullets = self._tool_button(tr("• Lista"), tr("Lista con viñetas"), self.toggle_bullets, True)
+        self.btn_numbers = self._tool_button(tr("1. Lista"), tr("Lista numerada"), self.toggle_numbers, True)
+        self.btn_link = self._tool_button(tr("Enlace"), tr("Insertar o editar enlace (Ctrl+K)"), lambda: self.edit.edit_link())
+        self.btn_clear = self._tool_button(tr("Quitar formato"), tr("Quitar el formato del texto seleccionado"), self.clear_format)
 
         for w in (self.btn_bold, self.btn_italic, self.btn_underline, self._separator(),
                   self.btn_color, self.btn_highlight, self._separator(),
@@ -407,16 +408,16 @@ class NotesEditor(QWidget):
     def _build_color_menu(self, colors, on_pick, clear_text, on_clear) -> QMenu:
         menu = QMenu(self)
         for name, value in colors:
-            act = QAction(_color_icon(value), name, menu)
+            act = QAction(_color_icon(value), tr(name), menu)
             act.triggered.connect(lambda _=False, c=value: on_pick(QColor(c)))
             menu.addAction(act)
         menu.addSeparator()
-        menu.addAction("Más colores...").triggered.connect(lambda: self._pick_custom_color(on_pick))
+        menu.addAction(tr("Más colores...")).triggered.connect(lambda: self._pick_custom_color(on_pick))
         menu.addAction(clear_text).triggered.connect(on_clear)
         return menu
 
     def _pick_custom_color(self, on_pick):
-        color = QColorDialog.getColor(parent=self, title="Seleccionar color")
+        color = QColorDialog.getColor(parent=self, title=tr("Seleccionar color"))
         if color.isValid():
             on_pick(color)
 
