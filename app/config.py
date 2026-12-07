@@ -39,6 +39,8 @@ DEFAULT_VOLUME = 80
 POMODORO_DEFAULT_MINUTES = 25
 # Los apuntes se guardan solos tras este tiempo sin escribir (milisegundos).
 NOTES_AUTOSAVE_MS = 2000
+# Cada cuánto se guarda el tiempo de estudio acumulado (milisegundos).
+STUDY_SAVE_MS = 15000
 
 # =================================================
 # RUTAS DE DATOS (PERSISTENCIA)

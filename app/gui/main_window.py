@@ -30,7 +30,7 @@ from PyQt6.QtGui import QIcon, QDesktopServices, QKeySequence, QShortcut, QCurso
 
 # Importaciones de NUESTRA arquitectura
 
-from app.config import (VIDEO_EXTS, AUDIO_EXTS, APP_NAME, DEFAULT_VOLUME, NOTES_AUTOSAVE_MS,
+from app.config import (VIDEO_EXTS, AUDIO_EXTS, APP_NAME, DEFAULT_VOLUME, NOTES_AUTOSAVE_MS, STUDY_SAVE_MS,
                         AUTHOR, CONTACT_EMAIL, FOOTER_EMAIL_SUBJECT, COPYRIGHT_YEAR)
 from app.utils.paths import resource_path
 from app.utils.helpers import (format_ms_to_time, format_playback_rate, clean_title_text, format_date_name, text_to_html_link,
@@ -41,6 +41,7 @@ from app.logic.scanner import CourseScanner
 from app.logic.pomodoro import PomodoroTimer
 from app.logic.library import summarize_course
 from app.logic.course_config import CourseConfig
+from app.logic.study_tracker import StudyTracker
 
 # Widgets y Diálogos Propios
 
@@ -95,6 +96,14 @@ class MainWindow(QMainWindow):
 
         self.data_manager = data_manager or DataManager()
         self.player = PlayerController()
+
+        # Tiempo de estudio (base del calendario): se mide mientras se reproduce y se guarda cada STUDY_SAVE_MS.
+        self.study_tracker = StudyTracker(self.data_manager.add_study_time)
+        self.study_save_timer = QTimer(self)
+        self.study_save_timer.setInterval(STUDY_SAVE_MS)
+        self.study_save_timer.timeout.connect(self.study_tracker.flush)
+        self.study_save_timer.start()
+
         self.player.set_volume(self.data_manager.get_setting("volume", DEFAULT_VOLUME))
         self.is_audio_mode = False
 
@@ -173,6 +182,7 @@ class MainWindow(QMainWindow):
         self.player.time_changed.connect(self._on_player_time_changed)
         self.player.position_changed.connect(self._on_player_position_changed)
         self.player.play_state_changed.connect(self._on_player_state_changed)
+        self.player.play_state_changed.connect(self.study_tracker.set_playing)
         self.player.finished.connect(self._on_player_finished)
 
         # 4. Vincular el VideoWidget con el Player.
@@ -214,8 +224,10 @@ class MainWindow(QMainWindow):
     # Guarda la geometría de la ventana y la posición de los divisores (splitters) para que al abrirla de nuevo esté igual.
 
     def closeEvent(self, event):
-        # 0. No perder apuntes sin guardar ni el volumen elegido.
+        # 0. No perder apuntes sin guardar, el tiempo de estudio ni el volumen elegido.
         self._save_notes_if_modified()
+        self.study_tracker.set_playing(False)
+        self.study_tracker.flush(force=True)
         self.data_manager.set_setting("volume", self.player.get_volume())
 
         # Si se cierra en pantalla ampliada, se restaura antes para guardar la geometría normal.
@@ -1054,6 +1066,7 @@ class MainWindow(QMainWindow):
         self.current_media_info = info
 
         file_path = os.path.normpath(raw_path)
+        self.study_tracker.set_media(self.course_path, safe_relpath(file_path, self.course_path))
 
         # 2. Cargar y reproducir.
         self.player.load_media(file_path)
