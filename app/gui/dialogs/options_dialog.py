@@ -88,7 +88,7 @@ class OptionsDialog(QDialog):
         hbox_ide = QHBoxLayout()
         self.txt_ide = QLabel()
         current_ide = self.data_manager.get_ide_path()
-        self.txt_ide.setText(current_ide if current_ide else tr("No definida (se intentará con VS Code)"))
+        self.txt_ide.setText(current_ide if current_ide else tr("No definida"))
 
         base_txt_style = "border: 1px solid #777; padding: 4px;"
         if not self.dark_mode:
@@ -257,6 +257,6 @@ class OptionsDialog(QDialog):
     def confirm_reset_all(self):
         if self._confirm(tr("Restablecer Todo"), tr("¡Se borrará TODO el progreso y configuración!")):
             self.data_manager.reset_all_data()
-            self.txt_ide.setText(tr("No definida (se intentará con VS Code)"))
+            self.txt_ide.setText(tr("No definida"))
             self.txt_work.setText(tr("No definido"))
             QMessageBox.information(self, tr("Reset"), tr("Aplicación restablecida."))

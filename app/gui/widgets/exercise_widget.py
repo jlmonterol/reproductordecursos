@@ -25,7 +25,7 @@ from app.utils.i18n import tr
 # Contiene tres botones principales:
 
 # 1. Abrir Carpeta (Explorador de archivos).
-# 2. Abrir en IDE (VS Code, etc.).
+# 2. Abrir con la aplicación configurada (editor de código, Blender, Photoshop...).
 # 3. Copiar Ejercicios (Al directorio de trabajo del usuario).
 
 class ExerciseWidget(QWidget):
@@ -82,8 +82,7 @@ class ExerciseWidget(QWidget):
 
         # 2. Botón Abrir con la aplicación configurada (la del curso, la de Opciones o, si no hay ninguna, VS Code).
         btn_ide = QPushButton(tr(" Abrir en {app}", app=self.app_name) if self.app_name else tr(" Abrir con la aplicación"))
-        btn_ide.setToolTip(tr("Abre la carpeta con la aplicación configurada en «Configurar curso» u «Opciones» "
-                              "(si no hay ninguna, se intenta con VS Code). (F8)"))
+        btn_ide.setToolTip(tr("Abre la carpeta con la aplicación configurada en «Configurar curso» u «Opciones». (F8)"))
         # Llama al callback solo si está definido
         btn_ide.clicked.connect(lambda: self.on_open_ide_click(self.folder_path) if self.on_open_ide_click else None)
 

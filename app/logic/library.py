@@ -14,6 +14,11 @@ tener los medios directamente (es decir, ser capítulos). Así "D:/Cursos" (cuyo
 son cursos con capítulos) no se toma como un curso aunque uno de sus hijos tenga vídeos
 sueltos, y un curso con carpetas extra ("00 - Recursos", "Extras") sigue siéndolo.
 
+Colecciones de audios por fechas (p. ej. "Grabaciones/2025/01 - 02-01-2025/01 - 02-01-2025.m4a"):
+una carpeta sin medios propios cuyo contenido son solo audios es UNA colección (no un curso por
+cada año) si tiene datos propios de curso (info.txt o una imagen de portada) o si sus
+subcarpetas con audios tienen nombre de año ("2024", "2025"...).
+
 """
 
 # =================================================
@@ -49,6 +54,32 @@ def _is_media(name: str) -> bool:
 
 def _is_video(name: str) -> bool:
     return name.lower().endswith(VIDEO_EXTS)
+
+
+# Tipos de medio que hay dentro de 'path' (hasta 'depth' niveles): {"audio", "video"}.
+def _media_kinds_within(path: str, depth: int) -> set:
+    kinds = set()
+    for e in _list_dir(path):
+        if e.is_file() and _is_media(e.name):
+            kinds.add("video" if _is_video(e.name) else "audio")
+        elif depth > 0 and e.is_dir() and e.name.lower() not in _SKIP_DIRS:
+            kinds |= _media_kinds_within(e.path, depth - 1)
+        if "video" in kinds:
+            break  # Con un vídeo basta para saber que no es una colección de audios.
+    return kinds
+
+
+# Carpeta sin medios propios que agrupa solo audios por años o con datos de curso (ver la explicación de arriba).
+def _is_audio_collection(path: str, entries) -> bool:
+    if _media_kinds_within(path, 4) != {"audio"}:
+        return False
+    names = [e.name.lower() for e in entries if e.is_file()]
+    has_course_data = "info.txt" in names or any(n.endswith((".png", ".jpg", ".jpeg")) for n in names)
+    if has_course_data:
+        return True
+    media_dirs = [e for e in entries if e.is_dir() and e.name.lower() not in _SKIP_DIRS
+                  and _has_media_within(e.path, 3)]
+    return bool(media_dirs) and all(e.name.isdigit() and len(e.name) == 4 for e in media_dirs)
 
 
 def _count_audio_recursive(path: str, depth: int = 0) -> int:
@@ -95,11 +126,12 @@ def summarize_course(path: str) -> Optional[Dict[str, Any]]:
         chapters.append({"name": e.name, "path": e.path, "media": len(files)})
 
     direct_total = len(root_media) + sum(c["media"] for c in chapters)
-    if direct_total == 0:
+    audio_collection = not root_media and _is_audio_collection(path, entries)
+    if direct_total == 0 and not audio_collection:
         return None
 
     # Sin medios propios: comprobar que sus subcarpetas con contenido son mayoritariamente capítulos.
-    if not root_media:
+    if not root_media and not audio_collection:
         with_media = [c for c in chapters if c["media"] or _has_media_within(c["path"], 3)]
         as_chapters = [c for c in with_media if c["media"]]
         if len(as_chapters) * 2 <= len(with_media):

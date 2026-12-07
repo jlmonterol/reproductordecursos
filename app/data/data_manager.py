@@ -260,7 +260,7 @@ class DataManager:
     def set_theme(self, theme_mode: str) -> None:
         self.set_setting("theme", theme_mode)
 
-    # Ruta del ejecutable del editor de código (ej. VS Code) para abrir los ejercicios.
+    # Ruta de la aplicación predeterminada para abrir los ejercicios/prácticas (editor de código, Blender...).
     def get_ide_path(self) -> str:
         return self.get_setting("ide_path", "")
 
