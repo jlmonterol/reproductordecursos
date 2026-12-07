@@ -7,9 +7,9 @@ Función: Ventana de configuración para elegir la ruta del IDE (editor de códi
 # IMPORTACIONES NECESARIAS
 # =================================================
 
-from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, 
-                             QPushButton, QFrame, QFileDialog, QMessageBox)
-from PyQt6.QtCore import Qt
+import sys
+from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QFileDialog, QMessageBox)  # type: ignore[reportMissingImports]
+from PyQt6.QtCore import Qt  # type: ignore[reportMissingImports]
 from app.data.data_manager import DataManager
 
 # =================================================
@@ -59,7 +59,7 @@ class OptionsDialog(QDialog):
         hbox_ide = QHBoxLayout()
         self.txt_ide = QLabel()
         current_ide = self.data_manager.get_ide_path()
-        self.txt_ide.setText(current_ide if current_ide else "No definido")
+        self.txt_ide.setText(current_ide if current_ide else "No definido (Por defecto: VS Code)")
         
         base_txt_style = "border: 1px solid #777; padding: 4px;"
         if not self.dark_mode:
@@ -165,11 +165,16 @@ class OptionsDialog(QDialog):
     # =================================================
 
     def select_ide_path(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Seleccionar ejecutable", "", "Ejecutables (*.exe);;Todos (*.*)")
+        # Detectar el sistema operativo para aplicar el filtro correcto
+        if sys.platform == "win32":
+            filtro = "Ejecutables (*.exe);;Todos (*.*)"
+        else:
+            filtro = "Todos los archivos (*)" 
+
+        path, _ = QFileDialog.getOpenFileName(self, "Seleccionar ejecutable", "", filtro)
         if path:
             self.data_manager.set_ide_path(path)
             self.txt_ide.setText(path)
-            # Nota: La actualización en tiempo real del padre se hará vía señales en fases futuras
             
     # ==========================================================
     # SELECCIÓN DE DIRECTORIO DE TRABAJO (SELECT_WORK_PATH)

@@ -90,20 +90,24 @@ class FileManager:
     
     # Intenta abrir una carpeta con el editor de código configurado (ej. VS Code).
     # Si no hay configuración, intenta usar el comando 'code' por defecto.
+    # Resuelve la ruta real del ejecutable.
 
     @staticmethod
     def open_in_ide(path: str, ide_path_config: str = ""):
-        cmds = []
-        if ide_path_config: 
-            cmds.append(ide_path_config)
-        cmds.append("code") # VS Code default
+        cmd = ide_path_config if ide_path_config else "code"
 
-        use_shell = (sys.platform == "win32")
+        ejecutable = shutil.which(cmd)
+        
+        if not ejecutable:
+            ejecutable = cmd
 
-        for cmd in cmds:
-            try:
-                subprocess.Popen([cmd, path], shell=use_shell)
-                return True
-            except (FileNotFoundError, OSError):
-                continue
-        return False
+        try:
+            if sys.platform == "win32":
+                subprocess.Popen(f'"{ejecutable}" "{path}"', shell=True)
+            else:
+                subprocess.Popen([ejecutable, path], shell=False)
+            return True
+            
+        except (FileNotFoundError, OSError) as e:
+            print(f"Error intentando abrir el IDE: {e}")
+            return False

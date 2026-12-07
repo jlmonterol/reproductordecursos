@@ -576,7 +576,7 @@ class TestEvaluationDialog(QDialog):
 
     def _play_sound(self, sound_type):
         if not self._sound_player: return
-        filename = "correct_answer.wav" if sound_type == "correct" else "Wrong_answer.wav"
+        filename = "correct_answer.wav" if sound_type == "correct" else "wrong_answer.wav"
         path = resource_path(os.path.join("assets", "audio", filename))
         if os.path.exists(path):
             media = self._vlc_instance.media_new(path)

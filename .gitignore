@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+/vlc/
+/build/
+/dist/
+*.spec.bak
+.venv/
+venv/

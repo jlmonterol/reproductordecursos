@@ -1195,8 +1195,8 @@ class MainWindow(QMainWindow):
         # 5. Carga de Descripción (USANDO HELPER HTML).
         base_path = os.path.splitext(file_path)[0]
         desc_text = "Sin descripción."
-        
-        """
+
+        """        
         if os.path.exists(base_path + ".md"):
             with open(base_path + ".md", "r", encoding="utf-8") as f: desc_text = f.read()
         elif os.path.exists(base_path + ".txt"):
@@ -1206,7 +1206,7 @@ class MainWindow(QMainWindow):
         if os.path.exists(base_path + ".txt"):
             with open(base_path + ".txt", "r", encoding="utf-8") as f: 
                 desc_text = f.read()
-        
+
         # Aquí usamos el helper nuevo que escapa HTML y crea enlaces.
         link_color = "#66ccff" if self.dark_mode else "#0000ff"
         final_html = text_to_html_link(desc_text, link_color)
@@ -1359,7 +1359,7 @@ class MainWindow(QMainWindow):
         
         # Reproducir sonido Bip.
         try:
-            sound_path = resource_path(os.path.join("assets", "audio", "Bip_pomodoro.wav"))
+            sound_path = resource_path(os.path.join("assets", "audio", "bip_pomodoro.wav"))
             if os.path.exists(sound_path):
                 # Usamos una instancia VLC temporal para el bip :D
                 import vlc
@@ -2540,7 +2540,4 @@ class MainWindow(QMainWindow):
                         self._copy_exercises_to_work_dir(original_exercises_path, chapter_dir_path)
                         # Intentar abrir de nuevo si se copió.
                         if os.path.exists(target_path):
-
                             self._open_in_ide(target_path)
-
-

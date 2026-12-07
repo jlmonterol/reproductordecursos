@@ -12,6 +12,7 @@ computadora del usuario.
 # =================================================
 
 import os
+import sys
 from app.utils.paths import resource_path
 
 # =================================================
@@ -24,18 +25,29 @@ from app.utils.paths import resource_path
 def setup_vlc_environment() -> bool:
     """
     Returns:
-        bool: True si se encontró la carpeta vlc y se configuró, False en caso contrario.
+        bool: True si se configuró correctamente, False en caso contrario.
     """
+    
+    # Lógica para Linux (Zorin/Mint/Ubuntu)
+
+    if sys.platform.startswith("linux"):
+        if "LD_LIBRARY_PATH_ORIG" in os.environ:
+            os.environ["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH_ORIG"]
+        else:
+            os.environ.pop("LD_LIBRARY_PATH", None)
+        
+        os.environ["VLC_PLUGIN_PATH"] = "/usr/lib/x86_64-linux-gnu/vlc/plugins"
+        
+        return True
+
+    # Lógica para Windows
+
     vlc_local_path = resource_path("vlc")
 
     if os.path.exists(vlc_local_path):
-        # 1. Definir ruta del módulo para python-vlc
         os.environ['PYTHON_VLC_MODULE_PATH'] = vlc_local_path
-        
-        # 2. Agregar al PATH del sistema para cargar dependencias (libvlc.dll, libvlccore.dll)
         current_path = os.environ.get('PATH', '')
         os.environ['PATH'] = f"{vlc_local_path};{current_path}"
-        
         return True
     
     return False

@@ -88,7 +88,7 @@ def main():
     # 4. Iniciar Ventana Principal pasando la ruta seleccionada.
     # Aquí ya tenemos una ruta válida, así que instanciamos y mostramos la UI completa.
     window = MainWindow()
-    window.set_course_path_init(initial_path) 
+    window.set_course_path_init(initial_path)
     window.show()
     
     # Iniciar el bucle de eventos de Qt
