@@ -330,12 +330,6 @@ class DataManager:
                 "UPDATE courses SET name = ?, is_audio = ?, in_library = 1, total_media = ?, structure = ? WHERE id = ?",
                 (name, int(is_audio), int(total_media), json.dumps(structure, ensure_ascii=False), cid))
 
-    # Actualiza solo el número de medios (al abrir un curso, por si cambió en disco).
-    def set_course_media_count(self, course_path: str, total_media: int) -> None:
-        with self.conn:
-            cid = self._course_id(course_path, create=True)
-            self.conn.execute("UPDATE courses SET total_media = ? WHERE id = ?", (int(total_media), cid))
-
     def mark_course_opened(self, course_path: str) -> None:
         with self.conn:
             cid = self._course_id(course_path, create=True)

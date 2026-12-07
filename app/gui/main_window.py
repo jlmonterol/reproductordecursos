@@ -39,6 +39,7 @@ from app.data.data_manager import DataManager
 from app.logic.player_ctrl import PlayerController
 from app.logic.scanner import CourseScanner
 from app.logic.pomodoro import PomodoroTimer
+from app.logic.library import summarize_course
 
 # Widgets y Diálogos Propios
 
@@ -51,6 +52,7 @@ from app.gui.dialogs.options_dialog import OptionsDialog
 from app.gui.dialogs.pomodoro_dialog import PomodoroDialog
 from app.gui.dialogs.test_dialog import TestEvaluationDialog
 from app.gui.dialogs.export_dialog import ExportNotesDialog
+from app.gui.dialogs.library_dialog import LibraryDialog
 from app.gui.dialogs.message_dialogs import show_info, ask_confirmation, show_course_info as show_course_info_dialog
 from app.gui.exercise_actions import ExerciseActions, EXERCISE_PREFIXES, find_exercise_folder
 from app.gui.tree_manager import CourseTreeManager
@@ -328,8 +330,12 @@ class MainWindow(QMainWindow):
         
         # Botones Superiores (Abrir, Opciones, Pomodoro...).
         
-        # Fila 1 (Abrir Curso, Abrir Audios y Opciones).
+        # Fila 1 (Biblioteca, Abrir Curso y Abrir Audios).
         row1 = QHBoxLayout()
+        self.btn_library = QPushButton("Biblioteca")
+        self.btn_library.setToolTip("Biblioteca de cursos: todos tus cursos con su progreso. (Alt + B)")
+        self.btn_library.clicked.connect(self.show_library)
+
         self.btn_open_course = QPushButton("Abrir Curso...")
         self.btn_open_course.setToolTip("Seleccionar directorio raíz del curso de video. (Alt + C)")
         self.btn_open_course.clicked.connect(self.change_course)
@@ -342,12 +348,12 @@ class MainWindow(QMainWindow):
         self.btn_options.setToolTip("Opciones y configuración del reproductor. (Alt + O)")
         self.btn_options.clicked.connect(self.show_options)
         
+        row1.addWidget(self.btn_library)
         row1.addWidget(self.btn_open_course)
         row1.addWidget(self.btn_open_audio)
-        row1.addWidget(self.btn_options)
         left_layout.addLayout(row1)
 
-        # Fila 2 Botones (Pomodoro, Tema y Acerca de:)
+        # Fila 2 Botones (Opciones, Pomodoro, Tema y Acerca de)
         row2 = QHBoxLayout()
         self.btn_pomodoro = QPushButton("Pomodoro")
         self.btn_pomodoro.setToolTip("Iniciar temporizador Pomodoro para sesiones de estudio. (Alt + P)")
@@ -358,6 +364,7 @@ class MainWindow(QMainWindow):
         self.btn_about = QPushButton("Acerca de")
         self.btn_about.setToolTip("Información sobre esta aplicación. (F1)")
         self.btn_about.clicked.connect(self.show_about)
+        row2.addWidget(self.btn_options)
         row2.addWidget(self.btn_pomodoro)
         row2.addWidget(self.btn_theme)
         row2.addWidget(self.btn_about)
@@ -460,11 +467,11 @@ class MainWindow(QMainWindow):
         
         # C. Títulos.
         titles_layout = QVBoxLayout()
-        self.lbl_course_title = QLabel("Curso no seleccionado")
+        self.lbl_course_title = QLabel("Ningún curso abierto")
         self.lbl_course_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_chapter_title = QLabel("...")
+        self.lbl_chapter_title = QLabel("Abre un curso desde la Biblioteca (Alt + B)")
         self.lbl_chapter_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_media_title = QLabel("Selecciona un vídeo")
+        self.lbl_media_title = QLabel("")
         self.lbl_media_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         
         titles_layout.addWidget(self.lbl_course_title)
@@ -879,6 +886,24 @@ class MainWindow(QMainWindow):
     def set_course_path_init(self, path):
         self._open_course(path)
 
+    # Arranque sin diálogos obligatorios: se reabre el último curso; si no hay ninguno (primer uso o curso movido), se muestra la biblioteca.
+    def start(self):
+        last = self.data_manager.get_setting("last_course") or {}
+        path = last.get("path", "")
+        if path and os.path.isdir(path):
+            self._open_course(path, force_audio=True if last.get("audio") else None)
+        else:
+            QTimer.singleShot(0, self.show_library)
+
+    # =============================================================
+    #   BIBLIOTECA DE CURSOS
+    # =============================================================
+
+    def show_library(self):
+        dlg = LibraryDialog(self, self.data_manager, self.course_path)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_path:
+            self._open_course(dlg.selected_path, force_audio=True if dlg.selected_is_audio else None)
+
     # =============================================================
     #   APERTURA DE CURSOS (_OPEN_COURSE)
     # =============================================================
@@ -925,10 +950,15 @@ class MainWindow(QMainWindow):
         self._apply_title_styles()
         self.img_course.load_from_folder(path)
 
-        # Progreso: barras de capítulos y del curso. El total se guarda para la biblioteca.
+        # Progreso: barras de capítulos y del curso.
         _, total = self._refresh_progress()
-        self.data_manager.set_course_media_count(path, total)
-        self.data_manager.mark_course_opened(path)
+
+        # El curso queda en la biblioteca (con su estructura) y se recuerda para el próximo arranque.
+        if total:
+            summary = summarize_course(path) or {"name": os.path.basename(os.path.normpath(path)), "structure": {}}
+            self.data_manager.upsert_library_course(path, summary["name"], is_audio, total, summary["structure"])
+            self.data_manager.mark_course_opened(path)
+        self.data_manager.set_setting("last_course", {"path": os.path.abspath(path), "audio": bool(force_audio)})
 
     # =============================================================
     #   GESTIÓN DEL ÁRBOL Y ARCHIVOS
@@ -1335,6 +1365,7 @@ class MainWindow(QMainWindow):
         # Mapeo: {Objeto_Boton: "nombre_archivo_sin_sufijo"}
         icon_map = {
             # Panel Izquierdo
+            self.btn_library: "library",
             self.btn_open_course: "folder",
             self.btn_open_audio: "music",
             self.btn_options: "settings",
@@ -1606,7 +1637,10 @@ class MainWindow(QMainWindow):
 
         # --- 3. MENÚS Y OPCIONES (Alt + Letra) --- #
         
-        # Alt + V: Abrir Cursos (Video)
+        # Alt + B: Biblioteca de cursos
+        QShortcut(QKeySequence("Alt+B"), self).activated.connect(self.show_library)
+
+        # Alt + C: Abrir Curso (carpeta)
         QShortcut(QKeySequence("Alt+C"), self).activated.connect(self.change_course)
         
         # Alt + A: Abrir Audios

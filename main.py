@@ -1,8 +1,8 @@
 """
 Función: Es el punto de entrada de la aplicación.
 
-Configura el entorno (especialmente para el VLC VideoLAN), muestra el mensaje de bienvenida,
-pide al usuario que seleccione la carpeta raíz del curso e inicia la ventana principal (MainWindow.py).
+Configura el entorno (especialmente para el VLC VideoLAN), abre la ventana principal
+(MainWindow.py), muestra la bienvenida la primera vez y reabre el último curso (o la biblioteca).
 
 """
 
@@ -25,7 +25,7 @@ from app.utils.vlc_setup import setup_vlc_environment
 if not setup_vlc_environment():
     log.warning("No se encontró la carpeta 'vlc' del proyecto; se usará el VLC instalado en el sistema.")
 
-from PyQt6.QtWidgets import QApplication, QMessageBox, QFileDialog
+from PyQt6.QtWidgets import QApplication, QMessageBox
 from PyQt6.QtGui import QIcon
 from PyQt6.QtCore import QTranslator, QLocale, QLibraryInfo
 from app.gui.main_window import MainWindow
@@ -39,10 +39,10 @@ from app.data.data_manager import DataManager
 
 # Punto de entrada de la aplicación.
 
-# 1. Configura la aplicación Qt.
-# 2. Muestra un mensaje de bienvenida obligatorio.
-# 3. Obliga al usuario a seleccionar un directorio de curso.
-# 4. Inicia la ventana principal solo si se seleccionó una ruta válida.
+# 1. Configura la aplicación Qt (traducción de Qt e icono).
+# 2. Abre los datos del usuario y avisa si estaban dañados.
+# 3. Muestra la ventana principal (y la bienvenida, solo la primera vez).
+# 4. Reabre el último curso o, si no hay ninguno, la biblioteca.
 
 def main():
     # Qt 6 ya escala automáticamente en pantallas de alta resolución (QT_AUTO_SCREEN_SCALE_FACTOR era de Qt 5).
@@ -64,29 +64,7 @@ def main():
     if os.path.exists(icon_path):
         app.setWindowIcon(QIcon(icon_path))
 
-    # 1. Mensaje de bienvenida
-    
-    msg = QMessageBox()
-    msg.setWindowTitle("¡Información Importante!")
-    msg.setIcon(QMessageBox.Icon.Information)
-    msg.setText(
-        "¡Hola! ¡Bienvenido(a)!\n\n"
-        "Este aplicativo ha sido desarrollado íntegramente en Python, utilizando la biblioteca "
-        "PyQt6 y la librería multimedia VLC.\n\n"
-        "Al presionar el botón \"Aceptar\", deberá localizar y seleccionar el directorio principal "
-        "donde se encuentre el curso de programación o las grabaciones de audio. Es importante "
-        "elegir la raíz del directorio y no alguno de sus subdirectorios.\n\n"
-        "¡Que lo disfrutes!"
-    )
-    msg.addButton("Aceptar", QMessageBox.ButtonRole.AcceptRole)
-    btn_cancel = msg.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
-    msg.exec()
-
-    if msg.clickedButton() == btn_cancel:
-        sys.exit(0)
-
-    # 2. Inicializar DataManager para obtener la última ruta. (Persistencia).
-    # Se crea una sola vez y se entrega a la ventana principal.
+    # 1. Datos del usuario (se crean una sola vez y se entregan a la ventana principal).
     data_manager = DataManager()
 
     # Si el archivo de datos estaba dañado, avisar y decir dónde quedó la copia.
@@ -99,21 +77,28 @@ def main():
             f"{data_manager.recovered_backup_path}"
         )
 
-    # Necesitamos leer la última ruta guardada (last_open_dir) antes de crear la ventana principal.
-    last_dir = data_manager.get_last_open_dir()
-
-    # 3. Cuador de diálogo de selección de carpeta (usando last_dir).
-    initial_path = QFileDialog.getExistingDirectory(None, "Selecciona el directorio raíz del curso", last_dir)
-    
-    if not initial_path:
-        sys.exit(0)
-
-    # 4. Iniciar Ventana Principal pasando la ruta seleccionada.
-    # Aquí ya tenemos una ruta válida, así que instanciamos y mostramos la UI completa.
+    # 2. La ventana principal se abre directamente (ya no se exige elegir una carpeta antes).
     window = MainWindow(data_manager)
-    window.set_course_path_init(initial_path)
     window.show()
-    
+
+    # 3. Bienvenida: solo la primera vez que se usa la aplicación.
+    if not data_manager.get_setting("welcome_shown", False):
+        QMessageBox.information(
+            window, "¡Bienvenido(a)!",
+            "¡Hola! ¡Bienvenido(a) al Reproductor de Cursos!\n\n"
+            "Esta aplicación ha sido desarrollada íntegramente en Python, con la biblioteca "
+            "PyQt6 y la librería multimedia VLC.\n\n"
+            "En la Biblioteca (Alt + B) puedes añadir la carpeta donde guardas tus cursos: "
+            "se encontrarán todos los que haya dentro y se recordarán con su progreso. "
+            "También puedes abrir un curso suelto con «Abrir Curso...» o una carpeta de "
+            "grabaciones con «Abrir Audios...».\n\n"
+            "¡Que lo disfrutes!"
+        )
+        data_manager.set_setting("welcome_shown", True)
+
+    # 4. Reabrir el último curso o, si no hay ninguno, mostrar la biblioteca.
+    window.start()
+
     # Iniciar el bucle de eventos de Qt
     sys.exit(app.exec())
 
