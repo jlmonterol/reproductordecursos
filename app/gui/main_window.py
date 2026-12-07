@@ -12,6 +12,7 @@ teclado (atajos) y la disposición general.
 # =================================================
 
 import os
+import datetime
 import logging
 from typing import Optional
 
@@ -29,7 +30,7 @@ from PyQt6.QtGui import QIcon, QDesktopServices, QKeySequence, QShortcut
 
 # Importaciones de NUESTRA arquitectura
 
-from app.config import (VIDEO_EXTS, AUDIO_EXTS, APP_NAME, DEFAULT_VOLUME,
+from app.config import (VIDEO_EXTS, AUDIO_EXTS, APP_NAME, DEFAULT_VOLUME, NOTES_AUTOSAVE_MS,
                         AUTHOR, CONTACT_EMAIL, FOOTER_EMAIL_SUBJECT, COPYRIGHT_YEAR)
 from app.utils.paths import resource_path
 from app.utils.helpers import (format_ms_to_time, format_playback_rate, clean_title_text, format_date_name, text_to_html_link,
@@ -718,11 +719,23 @@ class MainWindow(QMainWindow):
         # El botón se habilita solo cuando hay cambios reales sin guardar.
         self.notes_editor.modificationChanged.connect(self.btn_save_notes.setEnabled)
 
+        # Autoguardado: cada cambio reinicia el temporizador; al dejar de escribir unos segundos se guarda solo.
+        self.notes_autosave_timer = QTimer(self)
+        self.notes_autosave_timer.setSingleShot(True)
+        self.notes_autosave_timer.setInterval(NOTES_AUTOSAVE_MS)
+        self.notes_autosave_timer.timeout.connect(self._autosave_notes)
+        self.notes_editor.edit.textChanged.connect(self._on_notes_changed)
+
+        # Indicador discreto del estado del guardado ("Guardado 10:32").
+        self.lbl_notes_status = QLabel("")
+        self.lbl_notes_status.setStyleSheet("color: gray;")
+
         self.btn_export_notes = QPushButton("Exportar apuntes")
         self.btn_export_notes.setToolTip("Exporta los apuntes a CSV, HTML o Markdown. (Alt + E)")
         self.btn_export_notes.clicked.connect(self.show_export_dialog)
         h_notes_btns.addWidget(self.btn_save_notes)
         h_notes_btns.addWidget(self.btn_export_notes)
+        h_notes_btns.addWidget(self.lbl_notes_status)
         notes_layout.addLayout(h_notes_btns)
 
         # Agregar todo al Splitter Derecho.
@@ -879,6 +892,7 @@ class MainWindow(QMainWindow):
         self.chk_completed.setEnabled(False)
         self.chk_completed.blockSignals(False)
         self.notes_editor.clear()
+        self.lbl_notes_status.clear()
         self.desc_text = None
         self.txt_desc.clear()
         self._clear_related_files()
@@ -1030,6 +1044,7 @@ class MainWindow(QMainWindow):
         # El editor acepta tanto HTML (apuntes nuevos) como texto plano (apuntes de versiones anteriores).
         notes = self.data_manager.get_notes(self.course_path, rel_path)
         self.notes_editor.set_notes(notes)
+        self.lbl_notes_status.clear()
         
         # 5. Carga de Descripción: un .txt con el mismo nombre que el medio.
         self.desc_text = "Sin descripción."
@@ -1082,6 +1097,15 @@ class MainWindow(QMainWindow):
         if self._write_current_notes():
             show_info(self, "Guardado", "Los apuntes se han guardado correctamente.")
 
+    # Cada cambio en el editor reinicia la cuenta atrás del autoguardado.
+    def _on_notes_changed(self):
+        if self.notes_editor.is_modified() and self.current_media_info:
+            self.lbl_notes_status.setText("Sin guardar…")
+            self.notes_autosave_timer.start()
+
+    def _autosave_notes(self):
+        self._save_notes_if_modified()
+
     # Escribe en la base de datos los apuntes del medio actual (en HTML). Devuelve True si se guardaron.
     def _write_current_notes(self) -> bool:
         if not self.current_media_info:
@@ -1094,10 +1118,13 @@ class MainWindow(QMainWindow):
         rel_path = safe_relpath(path, self.course_path)
         self.data_manager.set_notes(self.course_path, rel_path, self.notes_editor.get_notes())
         self.notes_editor.set_modified(False)
+        self.notes_autosave_timer.stop()
+        self.lbl_notes_status.setText(f"Guardado {datetime.datetime.now():%H:%M}")
         return True
 
-    # Guarda en silencio los apuntes pendientes; se llama al cambiar de medio o de curso y al cerrar la aplicación.
+    # Guarda en silencio los apuntes pendientes; lo llaman el autoguardado, el cambio de medio o de curso y el cierre de la aplicación.
     def _save_notes_if_modified(self):
+        self.notes_autosave_timer.stop()
         if self.notes_editor.is_modified():
             self._write_current_notes()
 

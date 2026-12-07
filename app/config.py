@@ -37,6 +37,8 @@ AUDIO_EXTS = ('.m4a', '.mp3', '.oga', '.wav')
 DEFAULT_THEME = "light"
 DEFAULT_VOLUME = 80
 POMODORO_DEFAULT_MINUTES = 25
+# Los apuntes se guardan solos tras este tiempo sin escribir (milisegundos).
+NOTES_AUTOSAVE_MS = 2000
 
 # =================================================
 # RUTAS DE DATOS (PERSISTENCIA)
