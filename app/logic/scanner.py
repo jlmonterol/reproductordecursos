@@ -14,6 +14,8 @@ import os
 import json
 from typing import Optional, Dict, Any, List
 
+from app.config import VIDEO_EXTS
+
 # =================================================
 # CLASE COURSESCANNER (LECTOR DE ESTRUCTURA/TESTS)
 # =================================================
@@ -21,6 +23,28 @@ from typing import Optional, Dict, Any, List
 # Utilitario para escanear y leer archivos especiales del curso, principalmente los archivos .test (JSON) para las evaluaciones.
 
 class CourseScanner:
+
+    # =================================================
+    # DETECTAR VÍDEOS (DIRECTORY_HAS_VIDEOS)
+    # =================================================
+
+    # Indica si el directorio contiene vídeos hasta 'max_depth' niveles por debajo de la raíz (0 = raíz, 1 = capítulos, 2 = subcarpetas de capítulos).
+    # Se poda la búsqueda por profundidad real, no por número de carpetas visitadas, para que un primer capítulo sin vídeos no haga creer que el curso es solo de audio.
+
+    @staticmethod
+    def directory_has_videos(root_path: str, max_depth: int = 2) -> bool:
+        root_path = os.path.abspath(root_path)
+        root_depth = root_path.rstrip(os.sep).count(os.sep)
+
+        for dirpath, dirnames, filenames in os.walk(root_path):
+            if any(f.lower().endswith(VIDEO_EXTS) for f in filenames):
+                return True
+
+            # No descender más allá de la profundidad máxima.
+            if dirpath.rstrip(os.sep).count(os.sep) - root_depth >= max_depth:
+                dirnames.clear()
+
+        return False
 
     # =================================================
     # CARGAR ARCHIVO DE TEST (LOAD_TEST_FILE)

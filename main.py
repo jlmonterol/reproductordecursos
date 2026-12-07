@@ -22,6 +22,7 @@ if not setup_vlc_environment():
 
 from PyQt6.QtWidgets import QApplication, QMessageBox, QFileDialog
 from PyQt6.QtGui import QIcon
+from PyQt6.QtCore import QTranslator, QLocale, QLibraryInfo
 from app.gui.main_window import MainWindow
 from app.utils.paths import resource_path
 
@@ -47,6 +48,13 @@ def main():
     # Metadatos de la instancia de la aplicación.
     app.setApplicationName("Reproductor de Cursos")
     app.setOrganizationName("JLMLSoft")
+
+    # Traducción al español de los textos propios de Qt (menús contextuales de los campos de texto, botones "OK/Cancel" de los diálogos estándar, selector de color...).
+    # Se guarda la referencia en 'app' para que el traductor no sea destruido por el recolector de basura.
+    app._qt_translator = QTranslator(app)
+    if app._qt_translator.load(QLocale("es"), "qtbase", "_",
+                               QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+        app.installTranslator(app._qt_translator)
 
     # Configuración del icono de la ventana y barra de tareas.
     icon_path = resource_path("ReproductorCursos.ico")
@@ -74,10 +82,22 @@ def main():
     if msg.clickedButton() == btn_cancel:
         sys.exit(0)
 
-    # 2. Inicializar DataManager temporalmente para obtener la última ruta. (Persistencia).
-    temp_dm = DataManager()
+    # 2. Inicializar DataManager para obtener la última ruta. (Persistencia).
+    # Se crea una sola vez y se entrega a la ventana principal.
+    data_manager = DataManager()
+
+    # Si el archivo de datos estaba dañado, avisar y decir dónde quedó la copia.
+    if data_manager.recovered_backup_path:
+        QMessageBox.warning(
+            None, "Datos de usuario dañados",
+            "No se pudo leer el archivo de datos (progreso, apuntes y configuración), "
+            "por lo que la aplicación empezará con datos vacíos.\n\n"
+            "Se guardó una copia del archivo dañado en:\n"
+            f"{data_manager.recovered_backup_path}"
+        )
+
     # Necesitamos leer la última ruta guardada (last_open_dir) antes de crear la ventana principal.
-    last_dir = temp_dm.get_last_open_dir()
+    last_dir = data_manager.get_last_open_dir()
 
     # 3. Cuador de diálogo de selección de carpeta (usando last_dir).
     initial_path = QFileDialog.getExistingDirectory(None, "Selecciona el directorio raíz del curso", last_dir)
@@ -87,7 +107,7 @@ def main():
 
     # 4. Iniciar Ventana Principal pasando la ruta seleccionada.
     # Aquí ya tenemos una ruta válida, así que instanciamos y mostramos la UI completa.
-    window = MainWindow()
+    window = MainWindow(data_manager)
     window.set_course_path_init(initial_path)
     window.show()
     

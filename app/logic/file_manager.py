@@ -89,25 +89,36 @@ class FileManager:
     # =================================================
     
     # Intenta abrir una carpeta con el editor de código configurado (ej. VS Code).
-    # Si no hay configuración, intenta usar el comando 'code' por defecto.
-    # Resuelve la ruta real del ejecutable.
+    # Orden de búsqueda: 1) ruta configurada en Opciones, 2) comando 'code' (VS Code) del PATH.
+    # Solo se intenta lanzar un ejecutable que realmente exista; así, si no se encuentra ninguno, se devuelve False y la ventana principal puede avisar al usuario.
+    # No se usa shell=True: con él, Windows "lanzaba" siempre la consola aunque el programa no existiera, y el aviso de error nunca aparecía.
 
     @staticmethod
-    def open_in_ide(path: str, ide_path_config: str = ""):
-        cmd = ide_path_config if ide_path_config else "code"
+    def resolve_executable(cmd: str) -> str:
+        """Devuelve la ruta real del ejecutable o "" si no existe."""
+        if not cmd:
+            return ""
+        if os.path.isfile(cmd):
+            return cmd
+        return shutil.which(cmd) or ""
 
-        ejecutable = shutil.which(cmd)
-        
-        if not ejecutable:
-            ejecutable = cmd
+    @staticmethod
+    def open_in_ide(path: str, ide_path_config: str = "") -> bool:
+        candidates = [c for c in (ide_path_config, "code") if c]
 
-        try:
-            if sys.platform == "win32":
-                subprocess.Popen(f'"{ejecutable}" "{path}"', shell=True)
-            else:
-                subprocess.Popen([ejecutable, path], shell=False)
-            return True
-            
-        except (FileNotFoundError, OSError) as e:
-            print(f"Error intentando abrir el IDE: {e}")
-            return False
+        for cmd in candidates:
+            executable = FileManager.resolve_executable(cmd)
+            if not executable:
+                continue
+
+            try:
+                kwargs = {}
+                if sys.platform == "win32":
+                    # Evita que aparezca una ventana de consola al lanzar 'code.cmd'.
+                    kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+                subprocess.Popen([executable, path], **kwargs)
+                return True
+            except OSError as e:
+                print(f"Error intentando abrir el IDE '{executable}': {e}")
+
+        return False

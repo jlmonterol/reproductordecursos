@@ -16,6 +16,8 @@ import vlc
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QWidget
 
+from app.config import DEFAULT_VOLUME
+
 
 # ============================================================
 # CLASE PLAYERCONTROLLER (CONTROLADOR PRINCIPAL VLC)
@@ -60,7 +62,14 @@ class PlayerController(QObject):
         
         # Estado interno
         self._is_finished_emitted = False
-        
+
+        # Volumen deseado (0-100). VLC devuelve -1 en audio_get_volume() mientras no hay audio sonando y puede ignorar audio_set_volume() hasta que arranca la salida de audio; por eso guardamos aquí el valor elegido y lo reaplicamos en _update_state.
+        self._volume = DEFAULT_VOLUME
+
+        # Reproductor secundario para efectos de sonido cortos (ej: bip del Pomodoro).
+        # Se mantiene como atributo para que el recolector de basura no lo destruya a mitad del sonido.
+        self._fx_player = self._instance.media_player_new()
+
     # ==============================================================
     # VINCULACIÓN DE SALIDA DE VIDEO (SET_VIDEO_OUTPUT)
     # ==============================================================
@@ -105,9 +114,10 @@ class PlayerController(QObject):
             print("Error al iniciar reproducción VLC")
             return
             
+        self._player.audio_set_volume(self._volume)
         self._timer.start()
         self.play_state_changed.emit(True)
-        
+
     # Pausa el video manteniendo la posición actual.
     def pause(self):
         self._player.pause()
@@ -152,12 +162,27 @@ class PlayerController(QObject):
         new_time = max(0, current + offset_ms)
         self._player.set_time(new_time)
         
-    # Ajusta el volumen del audio (0-100) (Nota: VLC permite valores mayores a 100)
+    # Ajusta el volumen del audio (0-100) (Nota: VLC permite valores mayores a 100, aquí se limita).
     def set_volume(self, volume: int):
-        self._player.audio_set_volume(volume)
+        self._volume = max(0, min(100, int(volume)))
+        self._player.audio_set_volume(self._volume)
 
+    # Devuelve el volumen elegido por el usuario (no el de VLC, que vale -1 antes de reproducir).
     def get_volume(self) -> int:
-        return self._player.audio_get_volume()
+        return self._volume
+
+    # =================================================
+    # EFECTOS DE SONIDO (PLAY_EFFECT)
+    # =================================================
+
+    # Reproduce un sonido corto (wav) sin interrumpir el vídeo principal.
+    def play_effect(self, file_path: str):
+        try:
+            self._fx_player.stop()
+            self._fx_player.set_media(self._instance.media_new(file_path))
+            self._fx_player.play()
+        except Exception as e:
+            print(f"No se pudo reproducir el efecto de sonido: {e}")
 
     # Cambia la velocidad de reproducción (ej: 1.5x, 2.0x).
     def set_rate(self, rate: float):
@@ -184,6 +209,11 @@ class PlayerController(QObject):
             return
 
         self._is_finished_emitted = False
+
+        # Reaplicar el volumen si VLC lo ignoró al arrancar la salida de audio.
+        vlc_volume = self._player.audio_get_volume()
+        if vlc_volume >= 0 and vlc_volume != self._volume:
+            self._player.audio_set_volume(self._volume)
 
         # 2. Emitir tiempo y posición para la barra
         current_ms = self._player.get_time()

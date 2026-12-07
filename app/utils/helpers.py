@@ -36,6 +36,32 @@ def format_ms_to_time(ms: int) -> str:
     return f"{minutes:02d}:{seconds:02d}"
 
 # =================================================
+# FUNCIÓN SAFE_RELPATH (RUTA RELATIVA SEGURA)
+# =================================================
+
+# Calcula la ruta relativa de un archivo respecto al curso.
+# En Windows, os.path.relpath lanza ValueError si ambas rutas están en unidades distintas (ej: C:\ y E:\); en ese caso se devuelve la ruta absoluta para no romper la aplicación.
+
+def safe_relpath(path: str, start: str) -> str:
+    """Devuelve la ruta relativa o, si no es posible, la ruta absoluta."""
+    try:
+        return os.path.relpath(path, start)
+    except ValueError:
+        return os.path.abspath(path)
+
+# =================================================
+# FUNCIÓN GET_MEDIA_PATH (RUTA DEL MEDIO)
+# =================================================
+
+# Los nodos del árbol guardan la ruta con claves distintas según su origen ("path" en vídeos, "audio_path" en audios). Esta función centraliza esa lectura.
+
+def get_media_path(info: dict) -> str:
+    """Devuelve la ruta del medio almacenada en la metadata de un nodo."""
+    if not info:
+        return ""
+    return info.get("path") or info.get("audio_path") or info.get("video_path") or ""
+
+# =================================================
 # FUNCIÓN FORMAT_PLAYBACK_RATE (VELOCIDAD)
 # =================================================
 
@@ -101,19 +127,39 @@ def format_date_name(filename: str, include_index: bool = True) -> str:
 # Convierte texto plano que contenga URLs (http://...) en código HTML válido con etiquetas <a> para que sean clicables dentro de los widgets de PyQt.
 # También aplica estilos de color personalizados (para modo oscuro/claro).
 
-def text_to_html_link(text: str, link_color: str) -> str:
+# Expresión regular compartida para detectar URLs en texto plano.
+URL_PATTERN = re.compile(r'((?:https?://|www\.)[^\s<>"]+)')
+
+# Signos que suelen pegarse al final de una URL en un texto pero no forman parte de ella (ej: "visita https://x.com.").
+URL_TRAILING_PUNCTUATION = ".,;:!?)]}'\""
+
+def url_to_href(url: str) -> str:
+    """Añade el protocolo a las URLs que empiezan por 'www.'."""
+    return "http://" + url if url.startswith("www.") else url
+
+# Convierte texto plano en un fragmento HTML: escapa caracteres especiales, convierte las URLs en enlaces <a> y los saltos de línea en <br>.
+
+def plain_text_to_html_fragment(text: str) -> str:
     safe_text = html.escape(text)
-    url_pattern = re.compile(r'((?:https?://|www\.)[^\s]+)')
-    
+
     def link_wrap(match):
         url = match.group(1)
-        href = "http://" + url if url.startswith("www.") else url
-        return f'<a href="{href}">{url}</a>'
-        
-    linked_text = url_pattern.sub(link_wrap, safe_text)
+        # Separar la puntuación final que no pertenece a la URL.
+        trailing = ""
+        while url and url[-1] in URL_TRAILING_PUNCTUATION:
+            trailing = url[-1] + trailing
+            url = url[:-1]
+        # 'url' ya viene escapada (ej: &amp;), válida tanto para el atributo href como para el texto visible.
+        return f'<a href="{url_to_href(url)}">{url}</a>{trailing}'
+
+    linked_text = URL_PATTERN.sub(link_wrap, safe_text)
+    return linked_text.replace("\n", "<br>")
+
+def text_to_html_link(text: str, link_color: str) -> str:
+    linked_text = plain_text_to_html_fragment(text)
     return f"""
     <html>
     <head><style>a {{ color: {link_color}; text-decoration: underline; }}</style></head>
-    <body>{linked_text.replace("\n", "<br>")}</body>
+    <body>{linked_text}</body>
     </html>
     """

@@ -37,9 +37,10 @@ from PyQt6.QtGui import QIcon, QAction, QDesktopServices, QPixmap, QColor, QPale
 
 # Importaciones de NUESTRA arquitectura
 
-from app.config import VIDEO_EXTS, AUDIO_EXTS, APP_NAME
+from app.config import VIDEO_EXTS, AUDIO_EXTS, APP_NAME, DEFAULT_VOLUME
 from app.utils.paths import resource_path
-from app.utils.helpers import format_ms_to_time, clean_title_text, format_date_name, text_to_html_link
+from app.utils.helpers import (format_ms_to_time, clean_title_text, format_date_name, text_to_html_link,
+                               safe_relpath, get_media_path)
 from app.data.data_manager import DataManager
 from app.logic.player_ctrl import PlayerController
 from app.logic.scanner import CourseScanner
@@ -51,6 +52,7 @@ from app.logic.file_manager import FileManager
 from app.gui.widgets.exercise_widget import ExerciseWidget
 from app.gui.widgets.video_widget import VideoWidget
 from app.gui.widgets.custom_labels import CourseImageLabel, EmailLabel
+from app.gui.widgets.notes_editor import NotesEditor
 from app.gui.dialogs.about_dialog import AboutDialog
 from app.gui.dialogs.options_dialog import OptionsDialog
 from app.gui.dialogs.pomodoro_dialog import PomodoroDialog
@@ -100,13 +102,16 @@ class MainWindow(QMainWindow):
     # Inicializa los controladores, carga la configuración guardada,
     # construye la interfaz gráfica y conecta las señales (eventos).
 
-    def __init__(self):
+    def __init__(self, data_manager: Optional[DataManager] = None):
         super().__init__()
-        
+
         # 1. Inicializar Lógica y Datos.
-        
-        self.data_manager = DataManager()
+        # Se reutiliza el DataManager creado en main.py (si se pasa) para no leer el archivo dos veces ni perder el aviso de archivo dañado.
+
+        self.data_manager = data_manager or DataManager()
         self.player = PlayerController()
+        self.player.set_volume(self.data_manager.get_setting("volume", DEFAULT_VOLUME))
+        self.is_audio_mode = False
 
         # Variables de estado interno.
         self.course_path = ""
@@ -203,10 +208,12 @@ class MainWindow(QMainWindow):
     # =================================================
         
     def show_export_dialog(self):
-        current_vid = None
-        if self.current_media_info:
-            current_vid = self.current_media_info["path"]
-            
+        # Guardar antes los cambios pendientes para que la exportación incluya lo último escrito.
+        self._save_notes_if_modified()
+
+        # get_media_path cubre también los audios (que guardan la ruta en "audio_path"; antes daba KeyError).
+        current_vid = get_media_path(self.current_media_info) or None
+
         dlg = ExportNotesDialog(self, self.data_manager, self.course_path, current_vid)
         dlg.exec()
 
@@ -218,6 +225,14 @@ class MainWindow(QMainWindow):
     # Guarda la geometría de la ventana y la posición de los divisores (splitters) para que al abrirla de nuevo esté igual.
 
     def closeEvent(self, event):
+        # 0. No perder apuntes sin guardar ni el volumen elegido.
+        self._save_notes_if_modified()
+        self.data_manager.set_setting("volume", self.player.get_volume())
+
+        # Si se cierra en pantalla ampliada, se restaura antes para guardar la geometría normal.
+        if self.is_video_fullscreen:
+            self.toggle_fullscreen()
+
         # 1. Guardar Geometría (Tamaño y Posición)
         geo = self.saveGeometry().toHex().data().decode('utf-8')
         self.data_manager.set_window_geometry(geo)
@@ -235,9 +250,17 @@ class MainWindow(QMainWindow):
     # =================================================
     
     # Permite interceptar eventos antes de que lleguen a los widgets hijos.
-    # Se usa aquí para detectar el DOBLE CLIC DERECHO en el árbol (marcar visto).
-    
+    # Se usa aquí para:
+    # - Detectar el DOBLE CLIC DERECHO en el árbol (marcar visto).
+    # - Dejar que el árbol use las flechas para navegar cuando tiene el foco (si no, los atajos globales de buscar/volumen se las "robaban"). Al reproducir un medio el foco pasa al vídeo, así que las flechas vuelven a controlar la reproducción.
+
     def eventFilter(self, watched, event):
+        if watched == self.tree and event.type() == QEvent.Type.ShortcutOverride:
+            if (event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Left, Qt.Key.Key_Right)
+                    and event.modifiers() == Qt.KeyboardModifier.NoModifier):
+                event.accept()
+                return True
+
         # Detectar doble clic derecho en el área visual del árbol.
         if watched == self.tree.viewport():
             if event.type() == QEvent.Type.MouseButtonDblClick:
@@ -714,7 +737,8 @@ class MainWindow(QMainWindow):
         lbl_vol.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.slider_vol = QSlider(Qt.Orientation.Vertical)
         self.slider_vol.setRange(0, 100)
-        self.slider_vol.setValue(80)
+        # El valor inicial es el volumen guardado (aplicado al reproductor en el constructor).
+        self.slider_vol.setValue(self.player.get_volume())
         self.slider_vol.setMinimumHeight(100)
         self.slider_vol.setToolTip("Ajustar el volumen de reproducción. (Flecha Arriba / Abajo)")
         self.slider_vol.valueChanged.connect(self.player.set_volume)
@@ -738,18 +762,22 @@ class MainWindow(QMainWindow):
         self.notes_widget = QWidget()
         notes_layout = QVBoxLayout(self.notes_widget)
         notes_layout.addWidget(QLabel("<b>Apuntes del audio/vídeo:</b>"))
-        self.txt_notes = QTextEdit() # Editor de texto plano.
-        notes_layout.addWidget(self.txt_notes)
-        
+        # Editor enriquecido (negrita, colores, resaltado, listas y enlaces con Ctrl + clic).
+        self.notes_editor = NotesEditor()
+        # 'txt_notes' apunta al área de edición interna (se usa para detectar el foco en los atajos).
+        self.txt_notes = self.notes_editor.edit
+        notes_layout.addWidget(self.notes_editor)
+
         h_notes_btns = QHBoxLayout()
         self.btn_save_notes = QPushButton("Guardar apuntes")
         self.btn_save_notes.setToolTip("Guardar los apuntes realizados para este audio/vídeo. (Alt + S)")
         self.btn_save_notes.clicked.connect(self.save_notes)
         self.btn_save_notes.setEnabled(False)
-        self.txt_notes.textChanged.connect(self._on_notes_text_changed)
-        
+        # El botón se habilita solo cuando hay cambios reales sin guardar.
+        self.notes_editor.modificationChanged.connect(self.btn_save_notes.setEnabled)
+
         self.btn_export_notes = QPushButton("Exportar apuntes")
-        self.btn_export_notes.setToolTip("Realiza uno de los tres tipos de exportación a un archivo CSV. (Alt + E)")
+        self.btn_export_notes.setToolTip("Exporta los apuntes a CSV, HTML o Markdown. (Alt + E)")
         self.btn_export_notes.clicked.connect(self.show_export_dialog)
         h_notes_btns.addWidget(self.btn_save_notes)
         h_notes_btns.addWidget(self.btn_export_notes)
@@ -772,8 +800,8 @@ class MainWindow(QMainWindow):
         
         # Filtros de eventos
         self.videoWidget.installEventFilter(self)
+        self.tree.installEventFilter(self)
         self.tree.viewport().installEventFilter(self)
-        self.installEventFilter(self)
                 
         self.slider_pressed = False
         
@@ -977,79 +1005,63 @@ class MainWindow(QMainWindow):
     # Método de arranque. Recibe la ruta, detecta si es video o audio, guarda la ruta en historial y construye el árbol. Método llamado desde main.py al iniciar la app.
 
     def set_course_path_init(self, path):
+        self._open_course(path)
+
+    # =============================================================
+    #   APERTURA DE CURSOS (_OPEN_COURSE)
+    # =============================================================
+
+    # Punto único para cargar un curso (al iniciar, con "Abrir Curso..." o con "Abrir Audios...").
+    # 1. Guarda los apuntes pendientes del medio actual.
+    # 2. Reinicia por completo el estado del curso anterior (reproductor, cuenta regresiva, títulos, checkbox, apuntes, descripción, archivos y ejercicios).
+    # 3. Detecta si es un curso de vídeo o de audio (salvo que 'force_audio' lo indique) y construye el árbol correspondiente.
+
+    def _open_course(self, path: str, force_audio: Optional[bool] = None):
+        self._save_notes_if_modified()
+
         self.course_path = path
-        self.lbl_course_title.setText(os.path.basename(path))
-        
-        # Guardamos la ruta inmediatamente al iniciar.
         self.data_manager.set_last_open_dir(path)
-        
-        # LÓGICA INTELIGENTE DE INICIO
-        
-        if self._directory_has_videos(path):
-            # Es un curso de video normal.
-            self._build_tree(path) 
-            self.lbl_chapter_title.setText("...")
-            self.lbl_media_title.setText("Selecciona un vídeo")
-        else:
-            # Es una carpeta de audios.
-            self._build_audio_tree(path) 
-            self.lbl_chapter_title.setText("...")
+
+        # Reiniciar estado del curso anterior.
+        self._cancel_countdown()
+        self.player.stop()
+        self.current_media_info = {}
+        self.chk_completed.blockSignals(True)
+        self.chk_completed.setChecked(False)
+        self.chk_completed.setEnabled(False)
+        self.chk_completed.blockSignals(False)
+        self.notes_editor.clear()
+        self.txt_desc.clear()
+        self._clear_related_files()
+
+        # Detectar tipo de curso.
+        is_audio = force_audio if force_audio is not None else not CourseScanner.directory_has_videos(path)
+
+        self.lbl_course_title.setText(os.path.basename(path))
+        self.lbl_chapter_title.setText("...")
+        if is_audio:
+            self._build_audio_tree(path)
             self.lbl_media_title.setText("Selecciona un audio")
-            
-            # Ajustar interfaz a modo audio.
-            self.is_audio_mode = True
-            self.videoWidget.set_audio_mode(True)
-            
+        else:
+            self._build_tree(path)
+            self.lbl_media_title.setText("Selecciona un vídeo")
+
+        self.is_audio_mode = is_audio
+        self.videoWidget.set_audio_mode(is_audio)
+        self._apply_title_styles()
         self._load_course_image(path)
-
-    # =============================================================
-    # DETECCION DE CONTENIDO (_DIRECTORY_HAS_VIDEOS)
-    # =============================================================
-
-    # Recorre superficialmente (o un poco profundo) para ver si hay videos. Si encuentra .mp4, .mkv, etc., devuelve True.
-
-    def _directory_has_videos(self, root_path: str) -> bool:
-        # Miramos hasta 3 niveles de profundidad para ser eficientes.
-        depth_limit = 3
-        current_depth = 0
-        
-        for dirpath, dirnames, filenames in os.walk(root_path):
-            # Chequear archivos en este nivel.
-            for f in filenames:
-                if f.lower().endswith(VIDEO_EXTS):
-                    return True
-            
-            # Control de profundidad manual.
-            current_depth += 1
-            if current_depth >= depth_limit:
-                break
-                
-        return False
 
     # =============================================================
     #   GESTIÓN DEL ÁRBOL Y ARCHIVOS
     # =============================================================
 
-    # Método de arranque. Recibe la ruta, detecta si es video o audio, guarda la ruta en historial y construye el árbol.
+    # Abre un curso elegido por el usuario. El tipo (vídeo/audio) se detecta automáticamente, igual que al iniciar la aplicación.
 
     def change_course(self):
-        # Recuperar última ruta
         last_dir = self.data_manager.get_last_open_dir()
         path = QFileDialog.getExistingDirectory(self, "Seleccionar Curso", last_dir)
-        
         if path:
-            self.course_path = path
-            # Guardar nueva ruta
-            self.data_manager.set_last_open_dir(path)
-            
-            self.lbl_course_title.setText(os.path.basename(path))
-            self._build_tree(path)
-            self._load_course_image(path)
-            
-            # Reset UI
-            self.txt_desc.clear()
-            self.txt_notes.clear()
-            self.player.stop()
+            self._open_course(path)
 
     # Recorre carpetas y archivos recursivamente para llenar el árbol de navegación lateral.
 
@@ -1086,18 +1098,11 @@ class MainWindow(QMainWindow):
         if item_type in ("media", "video", "audio"):
             
             # Recuperar ruta de forma segura.
-            full_path = (info.get("path") or 
-                         info.get("audio_path") or 
-                         info.get("video_path"))
-                         
+            full_path = get_media_path(info)
             if not full_path: return
 
-            # Validación segura de ruta.
-            try:
-                rel_path = os.path.relpath(full_path, self.course_path)
-            except ValueError:
-                rel_path = full_path
-            
+            rel_path = safe_relpath(full_path, self.course_path)
+
             # 1. Invertir estado en la base de datos.
             current_state = self.data_manager.is_video_completed(self.course_path, rel_path)
             new_state = not current_state
@@ -1108,11 +1113,7 @@ class MainWindow(QMainWindow):
             
             # 3. Si justo es el archivo que estoy reproduciendo, mover el checkbox también.
             if self.current_media_info:
-                curr_path = (self.current_media_info.get("path") or 
-                             self.current_media_info.get("audio_path") or 
-                             self.current_media_info.get("video_path"))
-                
-                if curr_path == full_path:
+                if get_media_path(self.current_media_info) == full_path:
                     self.chk_completed.blockSignals(True)
                     self.chk_completed.setChecked(new_state)
                     self.chk_completed.blockSignals(False)
@@ -1133,14 +1134,17 @@ class MainWindow(QMainWindow):
 
     def load_media(self, info):
         self._cancel_countdown()
-        self.current_media_info = info
-        
+
         # 1. Recuperar ruta de forma segura.
-        raw_path = info.get("path") or info.get("audio_path") or info.get("video_path")
-        
+        raw_path = get_media_path(info)
+
         if not raw_path or not os.path.exists(raw_path):
             print(f"Error: Archivo no encontrado: {raw_path}")
             return
+
+        # Guardar los apuntes del medio anterior antes de cambiar (antes se perdían sin aviso).
+        self._save_notes_if_modified()
+        self.current_media_info = info
 
         file_path = os.path.normpath(raw_path)
         
@@ -1180,17 +1184,18 @@ class MainWindow(QMainWindow):
         self._apply_title_styles()
 
         # 4. Gestión de Estado (Checkbox y Notas).
-        rel_path = os.path.relpath(file_path, self.course_path)
+        # Se usa la ruta original (sin normalizar) para que la clave coincida con la que usan el árbol y el checkbox.
+        rel_path = safe_relpath(raw_path, self.course_path)
         is_done = self.data_manager.is_video_completed(self.course_path, rel_path)
-        
+
         self.chk_completed.blockSignals(True)
         self.chk_completed.setEnabled(True)
         self.chk_completed.setChecked(is_done)
         self.chk_completed.blockSignals(False)
-        
+
+        # El editor acepta tanto HTML (apuntes nuevos) como texto plano (apuntes de versiones anteriores).
         notes = self.data_manager.get_notes(self.course_path, rel_path)
-        self.txt_notes.setText(notes)
-        self.btn_save_notes.setEnabled(False)
+        self.notes_editor.set_notes(notes)
         
         # 5. Carga de Descripción (USANDO HELPER HTML).
         base_path = os.path.splitext(file_path)[0]
@@ -1218,6 +1223,9 @@ class MainWindow(QMainWindow):
         if parent_dir:
             self._load_related_files(parent_dir)
 
+        # 7. El foco pasa al vídeo para que las flechas y la barra espaciadora controlen la reproducción (en el árbol, las flechas sirven para navegar).
+        self.videoWidget.setFocus()
+
     def _update_item_color(self, item):
         self.tree_manager.update_item_color(item)
 
@@ -1225,20 +1233,11 @@ class MainWindow(QMainWindow):
         if not self.current_media_info: return
         
         # Recuperar path seguro.
-        path = (self.current_media_info.get("path") or 
-                self.current_media_info.get("audio_path") or 
-                self.current_media_info.get("video_path"))
-        
+        path = get_media_path(self.current_media_info)
         if not path: return
 
-        try:
-            rel_path = os.path.relpath(path, self.course_path)
-        except ValueError:
-            # Si están en discos diferentes, usamos el path absoluto.
-            rel_path = path
-
-        # Guardar.
-        rel_path = os.path.relpath(path, self.course_path)
+        # Guardar (safe_relpath evita el error si curso y archivo están en unidades distintas).
+        rel_path = safe_relpath(path, self.course_path)
         self.data_manager.set_video_completed(self.course_path, rel_path, checked)
         
         # Actualizar color en el árbol
@@ -1253,24 +1252,27 @@ class MainWindow(QMainWindow):
     # Guarda el texto escrito en el panel de apuntes en la base de datos.
 
     def save_notes(self):
-        if not self.current_media_info: return
-        
-        # 1. Recuperación robusta del path (Audio o Video).
-        path = (self.current_media_info.get("path") or 
-                self.current_media_info.get("audio_path") or 
-                self.current_media_info.get("video_path"))
-                
-        if not path: 
-            return
+        if self._write_current_notes():
+            self._show_custom_info("Guardado", "Los apuntes se han guardado correctamente.")
 
-        rel_path = os.path.relpath(path, self.course_path)
-        text = self.txt_notes.toPlainText()
-        
-        self.data_manager.set_notes(self.course_path, rel_path, text)
-        
-        # Desactivar botón y notificar
-        self.btn_save_notes.setEnabled(False)
-        self._show_custom_info("Guardado", "Los apuntes se han guardado correctamente.")
+    # Escribe en la base de datos los apuntes del medio actual (en HTML). Devuelve True si se guardaron.
+    def _write_current_notes(self) -> bool:
+        if not self.current_media_info:
+            return False
+
+        path = get_media_path(self.current_media_info)
+        if not path:
+            return False
+
+        rel_path = safe_relpath(path, self.course_path)
+        self.data_manager.set_notes(self.course_path, rel_path, self.notes_editor.get_notes())
+        self.notes_editor.set_modified(False)
+        return True
+
+    # Guarda en silencio los apuntes pendientes; se llama al cambiar de medio o de curso y al cerrar la aplicación.
+    def _save_notes_if_modified(self):
+        if self.notes_editor.is_modified():
+            self._write_current_notes()
 
     # =================================================
     #   FUNCIONALIDADES EXTRA
@@ -1288,10 +1290,13 @@ class MainWindow(QMainWindow):
         if not test_data:
             QMessageBox.critical(self, "Error", "El archivo de test es inválido o está vacío.")
             return
-            
-        dlg = TestEvaluationDialog(self, test_data, self.data_manager, 
-                                   self.course_path, test_name, 
-                                   self.dark_mode)
+
+        # El historial se guarda por la ruta relativa del .test (ej: "02 - Capítulo\Tests\Evaluacion.test"), así dos capítulos con un test del mismo nombre no lo comparten.
+        test_key = safe_relpath(info["path"], self.course_path)
+
+        dlg = TestEvaluationDialog(self, test_data, self.data_manager,
+                                   self.course_path, test_name,
+                                   self.dark_mode, test_key=test_key)
         dlg.exec()
 
     # =================================================
@@ -1303,7 +1308,8 @@ class MainWindow(QMainWindow):
     # Muestra el diálogo de configuración. Si ya corre, pausa/reanuda.
     def show_pomodoro(self):
         # Abrir diálogo pasando el estado actual.
-        dlg = PomodoroDialog(self, self.dark_mode, is_running=self.is_pomodoro_active)
+        dlg = PomodoroDialog(self, self.dark_mode, is_running=self.is_pomodoro_active,
+                             defaults=self._get_pomodoro_settings())
         
         code = dlg.exec()
         
@@ -1319,22 +1325,32 @@ class MainWindow(QMainWindow):
                 # Si YA está activo, el botón del diálogo actuó como "Pausar/Reanudar".
                 self.pomodoro_logic.toggle()
             else:
-                # Si NO estaba activo, iniciamos una nueva secuencia con los datos del diálogo.
-                data = dlg.result_data
-                self.pomodoro_pause_video = data["pause_video"]
-                
-                self.pomodoro_logic.start_sequence(
-                    data["study"], 
-                    data["short"], 
-                    data["cycles"], 
-                    data["long"]
-                )
-                self.is_pomodoro_active = True
-                
-                # Feedback inicial inmediato.
-                self.lbl_pomodoro_status.setText("¡Pomodoro Iniciado!")
-                self._current_pomodoro_color = "#aa0000" # Inicializar color
-                self.lbl_pomodoro_status.setStyleSheet("color: #aa0000; font-weight: bold; font-size: 11pt;")
+                # Si NO estaba activo, iniciamos una nueva secuencia con los datos del diálogo y los recordamos para la próxima vez (y para F3).
+                self.data_manager.set_setting("pomodoro", dlg.result_data)
+                self._start_pomodoro(dlg.result_data)
+
+    # =================================================
+    # POMODORO (CONFIGURACIÓN E INICIO)
+    # =================================================
+
+    # Devuelve la última configuración usada o los valores por defecto.
+    def _get_pomodoro_settings(self) -> dict:
+        defaults = {"study": 25, "short": 5, "cycles": 4, "long": 30, "pause_video": True}
+        saved = self.data_manager.get_setting("pomodoro", {}) or {}
+        defaults.update({k: v for k, v in saved.items() if k in defaults})
+        return defaults
+
+    # Inicia una secuencia Pomodoro (desde el diálogo o con F3).
+    def _start_pomodoro(self, settings: dict):
+        self.pomodoro_pause_video = settings["pause_video"]
+        self.pomodoro_logic.start_sequence(settings["study"], settings["short"],
+                                           settings["cycles"], settings["long"])
+        self.is_pomodoro_active = True
+
+        # Feedback inicial inmediato.
+        self.lbl_pomodoro_status.setText("¡Pomodoro Iniciado!")
+        self._current_pomodoro_color = "#aa0000"
+        self.lbl_pomodoro_status.setStyleSheet("color: #aa0000; font-weight: bold; font-size: 11pt;")
 
     # Actualiza el label y guarda el color actual para el parpadeo.
     def _on_pomodoro_tick(self, text, color):
@@ -1357,15 +1373,10 @@ class MainWindow(QMainWindow):
             if self.player.is_playing():
                 self.player.pause()
         
-        # Reproducir sonido Bip.
-        try:
-            sound_path = resource_path(os.path.join("assets", "audio", "bip_pomodoro.wav"))
-            if os.path.exists(sound_path):
-                # Usamos una instancia VLC temporal para el bip :D
-                import vlc
-                vlc.Instance().media_new(sound_path).player_new_from_media().play()
-        except:
-            pass
+        # Reproducir sonido Bip (con el reproductor de efectos persistente del PlayerController, para que no se corte).
+        sound_path = resource_path(os.path.join("assets", "audio", "bip_pomodoro.wav"))
+        if os.path.exists(sound_path):
+            self.player.play_effect(sound_path)
 
         # Mostrar mensaje (No bloqueante idealmente, o QDialog simple).
         msg = "¡Tiempo de estudio terminado!\nToma un descanso." if is_work_finished else "¡Descanso terminado!\n A estudiar."
@@ -1421,10 +1432,8 @@ class MainWindow(QMainWindow):
     def _toggle_pomodoro_f3(self):
 
         if not self.is_pomodoro_active:
-            self.pomodoro_logic.start_sequence(study=25, short_brk=5, cycles=4, long_brk=30)
-            self.is_pomodoro_active = True
-            self.lbl_pomodoro_status.setText("¡Pomodoro Iniciado!")
-            self.lbl_pomodoro_status.setStyleSheet("color: #00aa00; font-weight: bold;")
+            # Usa la última configuración elegida en el diálogo (incluida la opción de pausar el vídeo).
+            self._start_pomodoro(self._get_pomodoro_settings())
         else:
             # Alternar Pausa/Resume.
             self.pomodoro_logic.toggle()
@@ -1802,15 +1811,24 @@ class MainWindow(QMainWindow):
 
     # Busca archivos extra (PDFs, ejercicios) en la carpeta del video y crea botones para abrirlos.
 
+    # Vacía los paneles de "Archivos relacionados" y "Ejercicios".
+    def _clear_related_files(self):
+        for layout in (self.files_layout, self.ex_layout):
+            while layout.count():
+                child = layout.takeAt(0)
+                if child.widget():
+                    child.widget().deleteLater()
+
     def _load_related_files(self, folder):
-        while self.files_layout.count():
-            child = self.files_layout.takeAt(0)
-            if child.widget(): child.widget().deleteLater()
-        while self.ex_layout.count():
-            child = self.ex_layout.takeAt(0)
-            if child.widget(): child.widget().deleteLater()
-            
-        for f in sorted(os.listdir(folder)):
+        self._clear_related_files()
+
+        try:
+            entries = sorted(os.listdir(folder))
+        except OSError as e:
+            print(f"No se pudo leer el directorio del capítulo: {e}")
+            return
+
+        for f in entries:
             full_p = os.path.join(folder, f)
             
             # SECCIÓN EJERCICIOS (Refactorizada con Widget)
@@ -1887,34 +1905,13 @@ class MainWindow(QMainWindow):
             # Feedback en consola (no invasivo).
             print(f"F8: No se encontraron carpetas {valid_prefixes} en: {current_dir}")
 
+    # Abre un directorio de grabaciones/audios: el usuario lo eligió explícitamente, así que se fuerza el modo audio.
+
     def change_audios(self):
         last_dir = self.data_manager.get_last_open_dir()
         path = QFileDialog.getExistingDirectory(self, "Seleccionar Directorio de Audios", last_dir)
-        # ------------------------------------
-        
         if path:
-            self.course_path = path
-            
-            # --- NUEVO: Guardar nueva ruta ---
-            self.data_manager.set_last_open_dir(path)
-            # ---------------------------------
-            
-            # Reset UI
-            self.lbl_course_title.setText(os.path.basename(path))
-            self.lbl_chapter_title.setText("...")
-            self.lbl_media_title.setText("Selecciona un audio")
-            
-            self.player.stop()
-            self.txt_desc.clear()
-            self.txt_notes.clear()
-            self.img_course.clear()
-            self.chk_completed.setChecked(False)
-            self.chk_completed.setEnabled(False)
-            
-            # Construir árbol recursivo
-            self._build_audio_tree(path)
-            
-            self._load_course_image(path)
+            self._open_course(path, force_audio=True)
 
     # Convierte nombres de archivo tipo "01-01-2024" a "1 de Enero del 2024". Convierte nombres de archivo/carpeta con formato de fecha. Ejemplo: '01 - 23-01-2025' -> '01 - 23 de Enero del 2025'
 
@@ -2028,11 +2025,6 @@ class MainWindow(QMainWindow):
         from app.utils.helpers import format_playback_rate
         # Si no tienes el helper importado, usa simplemente: f"x{rate:.1f}"
         self.lbl_speed.setText(format_playback_rate(rate))
-
-    # Habilita el botón de guardar cuando el usuario escribe.
-
-    def _on_notes_text_changed(self):
-        self.btn_save_notes.setEnabled(True)
 
     # Muestra mensaje informativo con botón 'Aceptar' CENTRADO usando QDialog.
 
@@ -2271,15 +2263,12 @@ class MainWindow(QMainWindow):
     #   FUNCIONES PARA LA SUBIDA/BAJADA DE VOLUMEN Y PANTALLA COMPLETA
     # =======================================================================
 
+    # El slider es la fuente de verdad: al cambiar su valor, su señal valueChanged actualiza el reproductor. (Antes se leía el volumen de VLC, que vale -1 antes de reproducir, y la primera pulsación dejaba el volumen en 4%).
     def _volume_up(self):
-        curr = self.player.get_volume()
-        self.player.set_volume(min(100, curr + 5))
-        self.slider_vol.setValue(self.player.get_volume())
+        self.slider_vol.setValue(min(100, self.slider_vol.value() + 5))
 
     def _volume_down(self):
-        curr = self.player.get_volume()
-        self.player.set_volume(max(0, curr - 5))
-        self.slider_vol.setValue(self.player.get_volume())
+        self.slider_vol.setValue(max(0, self.slider_vol.value() - 5))
 
     def _exit_fullscreen(self):
         if self.is_video_fullscreen:

@@ -50,13 +50,16 @@ class TestEvaluationDialog(QDialog):
     # =================================================
     
     def __init__(self, parent, test_data: Dict[str, Any], data_manager: DataManager, 
-                 course_path: str, test_name: str, dark_mode_enabled: bool = False):
+                 course_path: str, test_name: str, dark_mode_enabled: bool = False,
+                 test_key: Optional[str] = None):
         super().__init__(parent)
-        
+
         self.test_data = test_data
         self.data_manager = data_manager
         self.course_path = course_path
         self.test_name = test_name
+        # Clave única del historial (ruta relativa del .test). Si no se indica, se usa el nombre (comportamiento anterior).
+        self.test_key = test_key or test_name
         self.display_name = test_name or test_data.get("title") or "Test"
         self.dark_mode_enabled = dark_mode_enabled
 
@@ -126,7 +129,7 @@ class TestEvaluationDialog(QDialog):
     # =================================================
 
     def _load_history_local(self):
-        attempts = self.data_manager.get_test_history(self.course_path, self.test_name)
+        attempts = self.data_manager.get_test_history(self.course_path, self.test_key, legacy_key=self.test_name)
         self.history_attempts = len(attempts)
         if attempts:
             self.history_best_percent = max(a["percent"] for a in attempts)
@@ -711,12 +714,12 @@ class TestEvaluationDialog(QDialog):
         percent = (total_score / max_score * 100) if max_score > 0 else 0
         
         # Guardar en DataManager
-        self.data_manager.add_test_attempt(self.course_path, self.test_name, {
+        self.data_manager.add_test_attempt(self.course_path, self.test_key, {
             "date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "score": total_score,
             "max": max_score,
             "percent": percent
-        })
+        }, legacy_key=self.test_name)
 
         # Cambiar a vista de resumen
         self.scroll_area.setVisible(False)
@@ -726,15 +729,16 @@ class TestEvaluationDialog(QDialog):
         self.summaryArea.setVisible(True)
         
         # Definir mensaje final según puntaje.
-        if percent <= 59.0:
+        # Los rangos son continuos (sin huecos) para que porcentajes con decimales, como 59.5% o 74.5%, caigan en el tramo correcto.
+        if percent < 60.0:
             color = "#cc0000"
             msg = "La evaluación de conocimiento no fue superada."
             final_msg = self.test_data.get("final_message_fail", "")
-        elif 60.0 <= percent <= 74.0:
+        elif percent < 75.0:
             color = "#ff8800"
             msg = "La evaluación de conocimiento fue aprobada, aunque se evidencian varias falencias."
             final_msg = self.test_data.get("final_message_pass", "")
-        elif 75.0 <= percent <= 95.0:
+        elif percent <= 95.0:
             color = "#008000"
             msg = "Has superado la evaluación de conocimiento, aunque aún puedes mejorar tus resultados."
             final_msg = self.test_data.get("final_message_pass", "")
@@ -762,7 +766,7 @@ class TestEvaluationDialog(QDialog):
     # =================================================
 
     def show_history_dialog(self):
-        attempts = self.data_manager.get_test_history(self.course_path, self.test_name)
+        attempts = self.data_manager.get_test_history(self.course_path, self.test_key, legacy_key=self.test_name)
         d = QDialog(self)
         d.setWindowTitle("Historial de intentos")
         d.setWindowFlags(d.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)

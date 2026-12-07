@@ -17,7 +17,7 @@ from PyQt6.QtCore import Qt
 
 from app.config import VIDEO_EXTS, AUDIO_EXTS
 from app.utils.paths import resource_path
-from app.utils.helpers import format_date_name
+from app.utils.helpers import format_date_name, safe_relpath, get_media_path
 from app.data.data_manager import DataManager
 
 # =================================================
@@ -275,14 +275,12 @@ class CourseTreeManager:
         data = item.data(0, Qt.ItemDataRole.UserRole)
         if not data: return
         
-        path = data.get("path") or data.get("audio_path") or data.get("video_path")
+        path = get_media_path(data)
         if not path: return
 
-        try:
-            rel_path = os.path.relpath(path, self.course_path)
-        except ValueError:
-            rel_path = path
-            
+        # Misma clave que usa la ventana principal al marcar/desmarcar (ver safe_relpath).
+        rel_path = safe_relpath(path, self.course_path)
+
         is_done = self.data_manager.is_video_completed(self.course_path, rel_path)
         
         base_color = QColor("white") if self.dark_mode else QColor("black")

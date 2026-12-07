@@ -24,10 +24,13 @@ class PomodoroDialog(QDialog):
     # CONSTRUCTOR (__INIT__)
     # =================================================
     
-    def __init__(self, parent=None, dark_mode=False, is_running=False):
+    # 'defaults' son los últimos valores usados: {"study", "short", "cycles", "long", "pause_video"}.
+    def __init__(self, parent=None, dark_mode=False, is_running=False, defaults=None):
         super().__init__(parent)
         self.dark_mode = dark_mode
         self.is_running = is_running
+        self.defaults = {"study": 25, "short": 5, "cycles": 4, "long": 30, "pause_video": True}
+        self.defaults.update(defaults or {})
         self.result_data = None
         self.stop_requested = False
         self.setup_ui()
@@ -45,16 +48,16 @@ class PomodoroDialog(QDialog):
         layout.setSpacing(10)
 
         # 1. Minutos Estudio
-        self.spin_study = self._create_row(layout, "Minutos de Estudio:", 25)
+        self.spin_study = self._create_row(layout, "Minutos de Estudio:", self.defaults["study"])
         
         # 2. Minutos Descanso
-        self.spin_short = self._create_row(layout, "Minutos de Descanso:", 5)
+        self.spin_short = self._create_row(layout, "Minutos de Descanso:", self.defaults["short"])
         
         # 3. Cantidad Ciclos
-        self.spin_cycles = self._create_row(layout, "Cantidad de Ciclos:", 4)
+        self.spin_cycles = self._create_row(layout, "Cantidad de Ciclos:", self.defaults["cycles"])
         
         # 4. Descanso Final
-        self.spin_long = self._create_row(layout, "Descanso Final:", 30)
+        self.spin_long = self._create_row(layout, "Descanso Final:", self.defaults["long"])
 
         line = QFrame()
         line.setFrameShape(QFrame.Shape.HLine)
@@ -63,7 +66,7 @@ class PomodoroDialog(QDialog):
 
         # 5. Checkbox Detener Reproducción
         self.chk_pause = QCheckBox("Detener reproducción al finalizar Pomodoro")
-        self.chk_pause.setChecked(True)
+        self.chk_pause.setChecked(bool(self.defaults["pause_video"]))
         layout.addWidget(self.chk_pause)
 
         layout.addSpacing(10)

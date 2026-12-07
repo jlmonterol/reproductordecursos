@@ -13,6 +13,7 @@ Guarda qué videos has visto, tus apuntes, la configuración del tema
 
 import os
 import json
+import datetime
 
 from typing import Dict, List, Any, Optional
 from app.config import DATA_FOLDER_NAME, DATA_FILE_NAME, DEFAULT_THEME
@@ -39,6 +40,8 @@ class DataManager:
         self.data_file_path = os.path.join(self.app_data_dir, DATA_FILE_NAME)
         
         self.data: Dict[str, Any] = {}
+        # Ruta de la copia del archivo dañado (si se detectó corrupción al cargar). La UI la usa para avisar al usuario.
+        self.recovered_backup_path: Optional[str] = None
         self._load_data()
     
     # =================================================
@@ -59,7 +62,12 @@ class DataManager:
             try:
                 with open(self.data_file_path, 'r', encoding='utf-8') as f:
                     self.data = json.load(f)
-            except (json.JSONDecodeError, IOError):
+                if not isinstance(self.data, dict):
+                    raise ValueError("La raíz del archivo de datos no es un objeto JSON.")
+            except (json.JSONDecodeError, ValueError, UnicodeDecodeError, OSError) as e:
+                # El archivo está dañado: se aparta una copia antes de que el próximo guardado lo sobrescriba, para que el usuario pueda recuperar su progreso.
+                self.recovered_backup_path = self._backup_corrupted_file()
+                print(f"Advertencia: archivo de datos dañado ({e}). Copia guardada en: {self.recovered_backup_path}")
                 self.data = {}
         else:
             self.data = {}
@@ -77,13 +85,35 @@ class DataManager:
     # Escribe el estado actual del diccionario 'self.data' en el archivo físico JSON.
     # Se debe llamar cada vez que se modifica algún dato importante.
 
+    # La escritura es atómica: primero se escribe un archivo temporal y luego se reemplaza el original con os.replace. Si la app se cierra a mitad del guardado, el archivo anterior queda intacto.
+
     def save_data(self) -> None:
-        """Escribe el estado actual en el disco."""
+        """Escribe el estado actual en el disco de forma atómica."""
+        tmp_path = self.data_file_path + ".tmp"
         try:
-            with open(self.data_file_path, 'w', encoding='utf-8') as f:
+            with open(tmp_path, 'w', encoding='utf-8') as f:
                 json.dump(self.data, f, ensure_ascii=False, indent=4)
-        except IOError as e:
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, self.data_file_path)
+        except OSError as e:
             print(f"Error crítico guardando datos: {e}")
+
+    # =================================================
+    # COPIA DE ARCHIVO DAÑADO (_BACKUP_CORRUPTED_FILE)
+    # =================================================
+
+    # Renombra el archivo de datos ilegible a 'user_data.corrupto_AAAAMMDD_HHMMSS.data' y devuelve la nueva ruta (o None si no se pudo).
+
+    def _backup_corrupted_file(self) -> Optional[str]:
+        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        base, ext = os.path.splitext(self.data_file_path)
+        backup_path = f"{base}.corrupto_{timestamp}{ext}"
+        try:
+            os.replace(self.data_file_path, backup_path)
+            return backup_path
+        except OSError:
+            return None
 
     # =================================================
     # GESTIÓN DEL TEMA (GET/SET THEME)
@@ -247,10 +277,24 @@ class DataManager:
             return ""
         return self.data["courses"][key]["notes"].get(rel_video_path, "")
 
+    # Un apunte vacío elimina la entrada en lugar de guardar una cadena vacía.
     def set_notes(self, course_path: str, rel_video_path: str, text: str) -> None:
         key = self._ensure_course_exists(course_path)
-        self.data["courses"][key]["notes"][rel_video_path] = text
+        notes = self.data["courses"][key]["notes"]
+        if text:
+            notes[rel_video_path] = text
+        else:
+            notes.pop(rel_video_path, None)
         self.save_data()
+
+    # Devuelve {ruta_relativa: apunte} de un curso (para exportar).
+    def get_course_notes(self, course_path: str) -> Dict[str, str]:
+        key = self._get_course_key(course_path)
+        return dict(self.data["courses"].get(key, {}).get("notes", {}))
+
+    # Devuelve {ruta_curso: {ruta_relativa: apunte}} de todos los cursos (para exportar).
+    def get_all_notes(self) -> Dict[str, Dict[str, str]]:
+        return {course: dict(info.get("notes", {})) for course, info in self.data["courses"].items()}
 
     # =================================================
     # GESTIÓN DE TEST Y EVALUACIONES
@@ -258,20 +302,31 @@ class DataManager:
     
     # Recupera el historial de exámenes y añade nuevos intentos.
 
-    def get_test_history(self, course_path: str, test_name: str) -> List[Dict[str, Any]]:
+    # 'test_key' es la ruta relativa del archivo .test dentro del curso, así dos capítulos con un test del mismo nombre no comparten historial.
+    # 'legacy_key' es el nombre usado por versiones anteriores (solo el nombre del archivo); se consulta si aún no hay historial con la clave nueva.
+
+    def get_test_history(self, course_path: str, test_key: str, legacy_key: Optional[str] = None) -> List[Dict[str, Any]]:
         key = self._get_course_key(course_path)
         if key not in self.data["courses"]:
             return []
-        return self.data["courses"][key]["tests"].get(test_name, [])
-    
+        tests = self.data["courses"][key]["tests"]
+        if test_key in tests:
+            return tests[test_key]
+        if legacy_key:
+            return tests.get(legacy_key, [])
+        return []
+
     # Registra el resultado de una evaluación realizada por el usuario.
-    
-    def add_test_attempt(self, course_path: str, test_name: str, attempt_data: Dict[str, Any]) -> None:
+    # En el primer intento con la clave nueva se copia el historial antiguo para no perderlo (la entrada antigua se conserva, pues podría pertenecer a otro capítulo).
+
+    def add_test_attempt(self, course_path: str, test_key: str, attempt_data: Dict[str, Any],
+                         legacy_key: Optional[str] = None) -> None:
         key = self._ensure_course_exists(course_path)
-        if test_name not in self.data["courses"][key]["tests"]:
-            self.data["courses"][key]["tests"][test_name] = []
-        
-        self.data["courses"][key]["tests"][test_name].append(attempt_data)
+        tests = self.data["courses"][key]["tests"]
+        if test_key not in tests:
+            tests[test_key] = list(tests.get(legacy_key, [])) if legacy_key else []
+
+        tests[test_key].append(attempt_data)
         self.save_data()
 
     # =================================================

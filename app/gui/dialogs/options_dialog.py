@@ -230,5 +230,6 @@ class OptionsDialog(QDialog):
     def confirm_reset_all(self):
         if self._confirm("Restablecer Todo", "¡Se borrará TODO el progreso y configuración!"):
             self.data_manager.reset_all_data()
-            self.txt_ide.setText("No definido")
+            self.txt_ide.setText("No definido (Por defecto: VS Code)")
+            self.txt_work.setText("No definido")
             QMessageBox.information(self, "Reset", "Aplicación restablecida.")
