@@ -17,8 +17,9 @@ APP_VERSION = "2.1"
 PUBLISH_DATE = "14 de Diciembre del 2025"
 AUTHOR = "Jose Luis Montero Laguado"
 CONTACT_EMAIL = "jlmonterol@outlook.com"
-# Asunto pre-codificado para enlaces mailto: (los espacios son %20)
-CONTACT_SUBJECT = "Feedback%20Reproductor%20Cursos"
+# Asunto pre-codificado del enlace mailto: del pie de la ventana principal (los espacios son %20)
+FOOTER_EMAIL_SUBJECT = "Muchas%20gracias%20por%20compartir%20el%20Reproductor%20de%20Cursos"
+COPYRIGHT_YEAR = "2025"
 REPO_GITHUB = "https://github.com/jlmonterol/reproductordecursos"
 
 # =================================================

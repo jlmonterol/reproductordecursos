@@ -13,10 +13,14 @@ Guarda qué videos has visto, tus apuntes, la configuración del tema
 
 import os
 import json
+import logging
 import datetime
 
 from typing import Dict, List, Any, Optional
-from app.config import DATA_FOLDER_NAME, DATA_FILE_NAME, DEFAULT_THEME
+from app.config import DATA_FILE_NAME, DEFAULT_THEME
+from app.utils.paths import get_app_data_dir
+
+log = logging.getLogger(__name__)
 
 
 # =================================================
@@ -36,7 +40,7 @@ class DataManager:
     
     def __init__(self):
         # %UserProfile%\AppData\Local\JLMLSoft\user_data.data
-        self.app_data_dir = os.path.join(os.getenv('LOCALAPPDATA', os.path.expanduser('~')), DATA_FOLDER_NAME)
+        self.app_data_dir = get_app_data_dir()
         self.data_file_path = os.path.join(self.app_data_dir, DATA_FILE_NAME)
         
         self.data: Dict[str, Any] = {}
@@ -67,7 +71,7 @@ class DataManager:
             except (json.JSONDecodeError, ValueError, UnicodeDecodeError, OSError) as e:
                 # El archivo está dañado: se aparta una copia antes de que el próximo guardado lo sobrescriba, para que el usuario pueda recuperar su progreso.
                 self.recovered_backup_path = self._backup_corrupted_file()
-                print(f"Advertencia: archivo de datos dañado ({e}). Copia guardada en: {self.recovered_backup_path}")
+                log.warning("Archivo de datos dañado (%s). Copia guardada en: %s", e, self.recovered_backup_path)
                 self.data = {}
         else:
             self.data = {}
@@ -97,7 +101,7 @@ class DataManager:
                 os.fsync(f.fileno())
             os.replace(tmp_path, self.data_file_path)
         except OSError as e:
-            print(f"Error crítico guardando datos: {e}")
+            log.error("Error crítico guardando datos: %s", e)
 
     # =================================================
     # COPIA DE ARCHIVO DAÑADO (_BACKUP_CORRUPTED_FILE)

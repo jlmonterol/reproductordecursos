@@ -1,0 +1,167 @@
+"""
+Función: Diálogos de mensajes reutilizables.
+
+Ventanas pequeñas con los botones centrados que antes estaban escritas dentro de
+main_window.py: información, confirmación, información del curso (info.txt) y la
+pregunta de dónde abrir los ejercicios. Los colores del tema oscuro los aplica la
+hoja de estilo global (ver styles.py).
+
+"""
+
+# =================================================
+# IMPORTACIONES NECESARIAS
+# =================================================
+
+from PyQt6.QtWidgets import (
+    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QStyle, QTextBrowser,
+    QFrame, QRadioButton, QDialogButtonBox
+)
+from PyQt6.QtCore import Qt
+
+from app.gui.styles import link_color
+from app.utils.helpers import plain_text_to_html_fragment
+
+# =================================================
+# AUXILIARES
+# =================================================
+
+def _base_dialog(parent, title: str, min_width: int) -> QDialog:
+    dlg = QDialog(parent)
+    dlg.setWindowTitle(title)
+    dlg.setWindowFlags(dlg.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
+    dlg.setMinimumWidth(min_width)
+    return dlg
+
+def _centered_buttons(*buttons) -> QHBoxLayout:
+    h = QHBoxLayout()
+    h.addStretch()
+    for i, btn in enumerate(buttons):
+        if i:
+            h.addSpacing(10)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        h.addWidget(btn)
+    h.addStretch()
+    return h
+
+def _icon_and_text(dlg: QDialog, icon: QStyle.StandardPixmap, text: str, center: bool) -> QHBoxLayout:
+    h = QHBoxLayout()
+    icon_label = QLabel()
+    icon_label.setPixmap(dlg.style().standardIcon(icon).pixmap(40, 40))
+    icon_label.setAlignment(Qt.AlignmentFlag.AlignTop)
+
+    text_label = QLabel(text)
+    text_label.setWordWrap(True)
+    if center:
+        text_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+    h.addWidget(icon_label)
+    h.addSpacing(15)
+    h.addWidget(text_label, 1)
+    return h
+
+# =================================================
+# MENSAJE INFORMATIVO (SHOW_INFO)
+# =================================================
+
+# Muestra un mensaje con un único botón 'Aceptar' centrado.
+
+def show_info(parent, title: str, text: str) -> None:
+    dlg = _base_dialog(parent, title, 300)
+    layout = QVBoxLayout(dlg)
+    layout.addLayout(_icon_and_text(dlg, QStyle.StandardPixmap.SP_MessageBoxInformation, text, center=True))
+    layout.addSpacing(15)
+
+    btn_accept = QPushButton("Aceptar")
+    btn_accept.clicked.connect(dlg.accept)
+    layout.addLayout(_centered_buttons(btn_accept))
+    dlg.exec()
+
+# =================================================
+# CONFIRMACIÓN (ASK_CONFIRMATION)
+# =================================================
+
+# Muestra una pregunta con botones 'Aceptar' y 'Cancelar' centrados. Devuelve True si se acepta.
+
+def ask_confirmation(parent, title: str, text: str) -> bool:
+    dlg = _base_dialog(parent, title, 350)
+    layout = QVBoxLayout(dlg)
+    layout.addLayout(_icon_and_text(dlg, QStyle.StandardPixmap.SP_MessageBoxQuestion, text, center=False))
+    layout.addSpacing(15)
+
+    btn_accept = QPushButton("Aceptar")
+    btn_accept.clicked.connect(dlg.accept)
+    btn_cancel = QPushButton("Cancelar")
+    btn_cancel.clicked.connect(dlg.reject)
+    layout.addLayout(_centered_buttons(btn_accept, btn_cancel))
+    return dlg.exec() == QDialog.DialogCode.Accepted
+
+# =================================================
+# INFORMACIÓN DEL CURSO (SHOW_COURSE_INFO)
+# =================================================
+
+# Muestra el contenido de info.txt centrado, con los enlaces clicables.
+
+def show_course_info(parent, content: str, dark: bool) -> None:
+    dlg = _base_dialog(parent, "Información del Curso", 0)
+    dlg.resize(500, 240)
+
+    layout = QVBoxLayout(dlg)
+    layout.setContentsMargins(15, 15, 15, 15)
+
+    browser = QTextBrowser()
+    browser.setOpenExternalLinks(True)
+    browser.setFrameShape(QFrame.Shape.NoFrame)
+
+    bg_color = "#353535" if dark else "#f0f0f0"
+    text_color = "white" if dark else "black"
+
+    # <div align="center"> es la forma de centrar que Qt respeta siempre en QTextBrowser.
+    browser.setHtml(f"""
+        <html>
+        <head><style type="text/css">a {{ color: {link_color(dark)}; text-decoration: underline; }}</style></head>
+        <body style="background-color:{bg_color};">
+            <div align="center" style="font-size: 14px; font-weight: bold; color: {text_color}; font-family: 'Segoe UI', sans-serif;">
+                {plain_text_to_html_fragment(content)}
+            </div>
+        </body>
+        </html>
+    """)
+    browser.setStyleSheet(f"QTextBrowser {{ background-color: {bg_color}; border: none; }}")
+    layout.addWidget(browser)
+
+    btn_ok = QPushButton("Aceptar")
+    btn_ok.setFixedWidth(100)
+    btn_ok.clicked.connect(dlg.accept)
+    layout.addLayout(_centered_buttons(btn_ok))
+
+    dlg.setStyleSheet(f"QDialog {{ background-color: {bg_color}; color: {text_color}; }}")
+    dlg.exec()
+
+# =================================================
+# DÓNDE ABRIR LOS EJERCICIOS (ASK_OPEN_LOCATION)
+# =================================================
+
+# Pregunta si abrir los ejercicios en el directorio de trabajo o en el original del curso.
+# Devuelve "work", "original" o None si se cancela.
+
+def ask_open_location(parent):
+    dlg = _base_dialog(parent, "¿Qué directorio abrir?", 450)
+    layout = QVBoxLayout(dlg)
+    layout.addWidget(QLabel("<b>Seleccione dónde quiere abrir los ejercicios del capítulo:</b>"))
+    layout.addSpacing(10)
+
+    rb_work = QRadioButton("Abrir en el directorio de trabajo definido.")
+    rb_work.setChecked(True)
+    rb_original = QRadioButton("Abrir en el directorio original del curso.")
+    layout.addWidget(rb_work)
+    layout.addWidget(rb_original)
+    layout.addSpacing(15)
+
+    btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+    btns.accepted.connect(dlg.accept)
+    btns.rejected.connect(dlg.reject)
+    layout.addWidget(btns)
+
+    if dlg.exec() != QDialog.DialogCode.Accepted:
+        return None
+    return "original" if rb_original.isChecked() else "work"

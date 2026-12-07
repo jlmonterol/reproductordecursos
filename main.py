@@ -12,19 +12,23 @@ pide al usuario que seleccione la carpeta raíz del curso e inicia la ventana pr
 
 import sys
 import os
+import logging
 
-# 1. Configuración de entorno.
+# 1. Registro de mensajes (consola + reproductor.log junto a los datos del usuario).
+from app.utils.paths import get_app_data_dir, resource_path
+from app.utils.logger import setup_logging
+setup_logging(get_app_data_dir())
+log = logging.getLogger("main")
 
-# Importamos la configuración de VLC.
+# 2. Configuración de entorno de VLC (debe hacerse ANTES de importar 'vlc').
 from app.utils.vlc_setup import setup_vlc_environment
 if not setup_vlc_environment():
-    print("Advertencia: Revisar carpeta VLC.")
+    log.warning("No se encontró la carpeta 'vlc' del proyecto; se usará el VLC instalado en el sistema.")
 
 from PyQt6.QtWidgets import QApplication, QMessageBox, QFileDialog
 from PyQt6.QtGui import QIcon
 from PyQt6.QtCore import QTranslator, QLocale, QLibraryInfo
 from app.gui.main_window import MainWindow
-from app.utils.paths import resource_path
 
 # Importar DataManager para acceder a la configuración antes de la ventana principal.
 from app.data.data_manager import DataManager
@@ -41,8 +45,7 @@ from app.data.data_manager import DataManager
 # 4. Inicia la ventana principal solo si se seleccionó una ruta válida.
 
 def main():
-    # Fix para escalado en pantallas de alta resolución.
-    os.environ["QT_AUTO_SCREEN_SCALE_FACTOR"] = "1"
+    # Qt 6 ya escala automáticamente en pantallas de alta resolución (QT_AUTO_SCREEN_SCALE_FACTOR era de Qt 5).
     app = QApplication(sys.argv)
     
     # Metadatos de la instancia de la aplicación.
@@ -75,7 +78,7 @@ def main():
         "elegir la raíz del directorio y no alguno de sus subdirectorios.\n\n"
         "¡Que lo disfrutes!"
     )
-    btn_accept = msg.addButton("Aceptar", QMessageBox.ButtonRole.AcceptRole)
+    msg.addButton("Aceptar", QMessageBox.ButtonRole.AcceptRole)
     btn_cancel = msg.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
     msg.exec()
 

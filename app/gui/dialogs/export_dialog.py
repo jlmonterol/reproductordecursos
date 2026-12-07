@@ -16,7 +16,7 @@ import csv
 import html
 import datetime
 
-from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QGroupBox,
+from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QGroupBox,
                              QRadioButton, QPushButton, QFileDialog, QMessageBox)
 from PyQt6.QtCore import Qt
 from app.data.data_manager import DataManager
@@ -111,19 +111,6 @@ class ExportNotesDialog(QDialog):
         btn_layout.addStretch()
 
         layout.addLayout(btn_layout)
-        self.apply_styles()
-
-    # =================================================
-    # APLICAR ESTILOS (APPLY_STYLES)
-    # =================================================
-
-    def apply_styles(self):
-        if self.dark_mode:
-            self.setStyleSheet("""
-                QDialog { background-color: #353535; color: white; }
-                QLabel, QRadioButton, QGroupBox { color: white; }
-                QPushButton { background-color: #444; color: white; border: 1px solid #666; padding: 5px; }
-            """)
 
     # =================================================
     # RECOPILAR APUNTES (_COLLECT_ROWS)

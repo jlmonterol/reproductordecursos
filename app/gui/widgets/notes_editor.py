@@ -25,7 +25,7 @@ from PyQt6.QtGui import (
 )
 
 from app.utils.helpers import (
-    URL_PATTERN, URL_TRAILING_PUNCTUATION, url_to_href, plain_text_to_html_fragment
+    URL_TRAILING_PUNCTUATION, url_to_href, plain_text_to_html_fragment
 )
 from app.utils.notes_format import note_to_html, is_note_empty
 
@@ -144,6 +144,31 @@ class RichNotesEdit(QTextEdit):
             return  # Ya era un enlace.
 
         sel.mergeCharFormat(self._anchor_format(url_to_href(url)))
+
+    # Repinta todos los enlaces con el color de enlace del tema actual.
+    # Qt "hornea" el color en el formato del texto al crear o cargar un enlace, así que tras cambiar de tema (o al abrir un apunte guardado con el otro tema) quedaban con el color antiguo: azul oscuro sobre fondo oscuro.
+    # No cuenta como modificación del apunte.
+    def recolor_links(self):
+        doc = self.document()
+        was_modified = doc.isModified()
+        color = self._link_color()
+        cursor = QTextCursor(doc)
+        cursor.beginEditBlock()
+        block = doc.begin()
+        while block.isValid():
+            it = block.begin()
+            while not it.atEnd():
+                frag = it.fragment()
+                if frag.isValid() and frag.charFormat().isAnchor() and frag.charFormat().foreground().color() != color:
+                    cursor.setPosition(frag.position())
+                    cursor.setPosition(frag.position() + frag.length(), QTextCursor.MoveMode.KeepAnchor)
+                    fmt = QTextCharFormat()
+                    fmt.setForeground(color)
+                    cursor.mergeCharFormat(fmt)
+                it += 1
+            block = block.next()
+        cursor.endEditBlock()
+        doc.setModified(was_modified)
 
     def _anchor_format(self, href: str) -> QTextCharFormat:
         fmt = QTextCharFormat()
@@ -517,8 +542,11 @@ class NotesEditor(QWidget):
             self.edit.setHtml(note_to_html(stored))
         else:
             self.edit.clear()
+        self.edit.recolor_links()
         self.edit.setCurrentCharFormat(QTextCharFormat())
         self.edit.blockSignals(False)
+        # Cargar un apunte no debe poder deshacerse (Ctrl+Z dejaría el editor vacío) ni cuenta como cambio.
+        self.edit.document().clearUndoRedoStacks()
         self.edit.document().setModified(False)
         self.modificationChanged.emit(False)
 
@@ -526,6 +554,10 @@ class NotesEditor(QWidget):
     def get_notes(self) -> str:
         html = self.edit.toHtml()
         return "" if is_note_empty(html) else html
+
+    # Llamado al cambiar de tema: actualiza el color de los enlaces del apunte abierto.
+    def refresh_theme(self):
+        self.edit.recolor_links()
 
     def is_modified(self) -> bool:
         return self.edit.document().isModified()

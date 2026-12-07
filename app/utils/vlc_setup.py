@@ -15,6 +15,14 @@ import os
 import sys
 from app.utils.paths import resource_path
 
+# Ubicaciones habituales de los plugins de VLC en Linux (Debian/Ubuntu/Mint/Zorin x64 y ARM, Fedora/openSUSE, Arch).
+LINUX_PLUGIN_DIRS = (
+    "/usr/lib/x86_64-linux-gnu/vlc/plugins",
+    "/usr/lib/aarch64-linux-gnu/vlc/plugins",
+    "/usr/lib64/vlc/plugins",
+    "/usr/lib/vlc/plugins",
+)
+
 # =================================================
 # FUNCIÓN SETUP_VLC_ENVIRONMENT (CONFIGURACIÓN VLC)
 # =================================================
@@ -36,8 +44,14 @@ def setup_vlc_environment() -> bool:
         else:
             os.environ.pop("LD_LIBRARY_PATH", None)
         
-        os.environ["VLC_PLUGIN_PATH"] = "/usr/lib/x86_64-linux-gnu/vlc/plugins"
-        
+        # La ruta de los plugins cambia según la distribución y la arquitectura: se usa la primera que exista.
+        # Si ninguna existe no se toca la variable y libVLC usa su ruta por defecto.
+        if "VLC_PLUGIN_PATH" not in os.environ:
+            for candidate in LINUX_PLUGIN_DIRS:
+                if os.path.isdir(candidate):
+                    os.environ["VLC_PLUGIN_PATH"] = candidate
+                    break
+
         return True
 
     # Lógica para Windows

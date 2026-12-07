@@ -1,9 +1,9 @@
 """
-Función: Estilos visuales.
+Función: Estilos visuales (tema claro/oscuro).
 
-Contiene funciones para aplicar el "Tema Oscuro" o "Tema Claro".
-Define los colores y bordes de la aplicación usando hojas de estilo
-(CSS de Qt).
+Punto único donde se definen la paleta y las hojas de estilo (QSS) de la aplicación.
+Antes cada diálogo repetía su propio CSS de modo oscuro; ahora se aplica una sola
+hoja a toda la aplicación y los diálogos la heredan automáticamente.
 
 """
 
@@ -16,58 +16,108 @@ from PyQt6.QtGui import QPalette, QColor
 from PyQt6.QtCore import Qt
 
 # =================================================
-# FUNCIÓN APPLY_DARK_THEME (TEMA OSCURO)
+# COLORES COMPARTIDOS
 # =================================================
 
-# Configura la paleta de colores de la aplicación para el modo oscuro (Dark Mode).
-# Utiliza el estilo "Fusion" de Qt como base y modifica los colores de la paleta para lograr un aspecto gris oscuro/negro con acentos azules.
+ACCENT_BLUE = "#3a8ee6"
+COMPLETED_GREEN = "#00AA00"
 
-def apply_dark_theme(app: QApplication):
+# Color de los enlaces dentro de textos HTML (descripciones, info.txt, "Acerca de").
+def link_color(dark: bool) -> str:
+    return "#66ccff" if dark else "#0000ff"
+
+# Color de los títulos del encabezado (curso, capítulo, medio).
+def title_color(dark: bool) -> str:
+    return "#ffffff" if dark else "#000000"
+
+# Color de la etiqueta de duración.
+def time_label_color(dark: bool) -> str:
+    return "#dddddd" if dark else "#333333"
+
+# =================================================
+# HOJAS DE ESTILO (QSS)
+# =================================================
+
+# Barras divisorias (splitters): área de agarre amplia y transparente con una línea fina visible.
+def _splitter_qss(line_color: str) -> str:
+    return f"""
+        QSplitter::handle {{ background: transparent; }}
+        QSplitter::handle:horizontal {{ width: 9px; border-left: 2px solid {line_color}; border-right: 0px; }}
+        QSplitter::handle:vertical {{ height: 9px; border-top: 2px solid {line_color}; border-bottom: 0px; }}
+        QSplitter::handle:hover {{ border-color: #42a5f5; }}
+    """
+
+_LIGHT_QSS = _splitter_qss("#c0c0c0")
+
+_DARK_QSS = _splitter_qss("#505050") + """
+    QToolTip { color: #ffffff; background-color: #2a82da; border: 1px solid white; }
+    QTreeWidget { background-color: #252525; color: white; }
+    QTextEdit, QTextBrowser { background-color: #303030; color: white; }
+
+    /* Diálogos (Opciones, Pomodoro, Test, Exportar, mensajes...) */
+    QDialog QPushButton, QMessageBox QPushButton {
+        background-color: #444; color: white; border: 1px solid #666; padding: 5px 15px;
+    }
+    QDialog QPushButton:hover, QMessageBox QPushButton:hover { background-color: #555; }
+    QDialog QPushButton:disabled { color: #888; border-color: #555; }
+    QDialog QTextEdit { background-color: #222; }
+    QSpinBox { background-color: #555; color: white; border: 1px solid #777; padding: 2px; }
+    QTableWidget { background-color: #222; color: white; gridline-color: #555; }
+    QHeaderView::section { background-color: #444; color: white; }
+"""
+
+# Barra de progreso del vídeo (más alta y con el tramo reproducido en azul).
+def slider_qss(dark: bool) -> str:
+    if dark:
+        groove_border, groove_bg = "#3a3a3a", "#2b2b2b"
+        handle = "background: #505050; border: 1px solid #6c6c6c;"
+        handle_hover = "#606060"
+    else:
+        groove_border, groove_bg = "#c0c0c0", "#e0e0e0"
+        handle = ("background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #f6f6f6, stop:1 #dadada);"
+                  " border: 1px solid #888;")
+        handle_hover = "#ffffff"
+
+    return f"""
+        QSlider::groove:horizontal {{ border: 1px solid {groove_border}; background: {groove_bg}; height: 10px; border-radius: 4px; }}
+        QSlider::sub-page:horizontal {{ background: {ACCENT_BLUE}; border: 1px solid {ACCENT_BLUE}; height: 10px; border-radius: 4px; }}
+        QSlider::add-page:horizontal {{ background: {groove_bg}; border: 1px solid {groove_border}; height: 10px; border-radius: 4px; }}
+        QSlider::handle:horizontal {{ {handle} width: 24px; height: 24px; margin: -7px 0; border-radius: 4px; }}
+        QSlider::handle:horizontal:hover {{ background: {handle_hover}; }}
+    """
+
+# =================================================
+# FUNCIÓN APPLY_THEME (APLICAR TEMA)
+# =================================================
+
+# Configura la paleta y la hoja de estilo global de la aplicación.
+# Utiliza el estilo "Fusion" de Qt como base en ambos temas para que se vea igual en Windows y Linux.
+
+def apply_theme(dark: bool, app: QApplication = None) -> None:
+    app = app or QApplication.instance()
     app.setStyle("Fusion")
-    
-    palette = QPalette()
-    # Fondo general de ventanas.
-    palette.setColor(QPalette.ColorRole.Window, QColor(53, 53, 53))
-    # Texto general.
-    palette.setColor(QPalette.ColorRole.WindowText, Qt.GlobalColor.white)
-    # Fondo de controles (listas, cajas de texto).
-    palette.setColor(QPalette.ColorRole.Base, QColor(25, 25, 25))
-    # Fondo alterno (para filas de tablas impares, etc.).
-    palette.setColor(QPalette.ColorRole.AlternateBase, QColor(53, 53, 53))
-    # Tooltips (Texto de ayuda).
-    palette.setColor(QPalette.ColorRole.ToolTipBase, Qt.GlobalColor.black)
-    palette.setColor(QPalette.ColorRole.ToolTipText, Qt.GlobalColor.white)
-    # Texto en controles.
-    palette.setColor(QPalette.ColorRole.Text, Qt.GlobalColor.white)
-    # Botones.
-    palette.setColor(QPalette.ColorRole.Button, QColor(53, 53, 53))
-    palette.setColor(QPalette.ColorRole.ButtonText, Qt.GlobalColor.white)
-    # Texto brillante (ej. errores).
-    palette.setColor(QPalette.ColorRole.BrightText, Qt.GlobalColor.red)
-    # Enlaces.
-    palette.setColor(QPalette.ColorRole.Link, QColor(42, 130, 218))
-    # Color de resaltado (selección).
-    palette.setColor(QPalette.ColorRole.Highlight, QColor(42, 130, 218))
-    palette.setColor(QPalette.ColorRole.HighlightedText, Qt.GlobalColor.black)
-    
-    app.setPalette(palette)
-    
-    # CSS adicional para widgets que no respetan totalmente la paleta o para personalizaciones específicas (como los bordes).
-    app.setStyleSheet("""
-        QToolTip { color: #ffffff; background-color: #2a82da; border: 1px solid white; }
-        QTreeWidget { background-color: #252525; color: white; border: none; }
-        QTextEdit, QTextBrowser { background-color: #303030; color: white; border: 1px solid #555; }
-        QHeaderView::section { background-color: #353535; color: white; }
-    """)
 
-# =================================================
-# FUNCIÓN APPLY_LIGHT_THEME (TEMA CLARO)
-# =================================================
-
-# Restaura el tema visual por defecto (Claro) de Qt.
-# Limpia cualquier hoja de estilo personalizada previa.
-
-def apply_light_theme(app: QApplication):
-    app.setStyle("Fusion")
-    app.setPalette(app.style().standardPalette())
-    app.setStyleSheet("") # Limpiar estilos custom
+    if dark:
+        palette = QPalette()
+        palette.setColor(QPalette.ColorRole.Window, QColor(53, 53, 53))
+        palette.setColor(QPalette.ColorRole.WindowText, Qt.GlobalColor.white)
+        palette.setColor(QPalette.ColorRole.Base, QColor(25, 25, 25))
+        palette.setColor(QPalette.ColorRole.AlternateBase, QColor(53, 53, 53))
+        palette.setColor(QPalette.ColorRole.ToolTipBase, Qt.GlobalColor.black)
+        palette.setColor(QPalette.ColorRole.ToolTipText, Qt.GlobalColor.white)
+        palette.setColor(QPalette.ColorRole.Text, Qt.GlobalColor.white)
+        palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(150, 150, 150))
+        palette.setColor(QPalette.ColorRole.Button, QColor(53, 53, 53))
+        palette.setColor(QPalette.ColorRole.ButtonText, Qt.GlobalColor.white)
+        palette.setColor(QPalette.ColorRole.BrightText, Qt.GlobalColor.red)
+        palette.setColor(QPalette.ColorRole.Link, QColor(link_color(True)))
+        palette.setColor(QPalette.ColorRole.Highlight, QColor(42, 130, 218))
+        palette.setColor(QPalette.ColorRole.HighlightedText, Qt.GlobalColor.black)
+        # Controles deshabilitados en gris para que se distingan de los activos.
+        for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText):
+            palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(127, 127, 127))
+        app.setPalette(palette)
+        app.setStyleSheet(_DARK_QSS)
+    else:
+        app.setPalette(app.style().standardPalette())
+        app.setStyleSheet(_LIGHT_QSS)

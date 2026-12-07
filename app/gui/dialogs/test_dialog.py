@@ -12,26 +12,24 @@ calcula el puntaje y muestra el resultado final.
 
 import os
 import datetime
+import logging
 import random
-from typing import Dict, List, Any, Optional
+from typing import Callable, Dict, List, Any, Optional
 
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, 
     QFrame, QTextEdit, QRadioButton, QButtonGroup, 
     QWidget, QMessageBox, QTableWidget, QTableWidgetItem, 
-    QHeaderView, QSizePolicy, QScrollArea
+    QHeaderView, QScrollArea
 )
-from PyQt6.QtCore import Qt, QSize, QByteArray
-from PyQt6.QtGui import QIcon, QFont, QPalette, QColor
+from PyQt6.QtCore import Qt, QByteArray
+from PyQt6.QtGui import QIcon
 
 from app.utils.paths import resource_path
 from app.data.data_manager import DataManager
 
-try:
-    import vlc
-except ImportError:
-    vlc = None
-    
+log = logging.getLogger(__name__)
+
 # =================================================
 # CLASE TESTEVALUATIONDIALOG (MOTOR DE EXÁMENES)
 # =================================================
@@ -51,7 +49,7 @@ class TestEvaluationDialog(QDialog):
     
     def __init__(self, parent, test_data: Dict[str, Any], data_manager: DataManager, 
                  course_path: str, test_name: str, dark_mode_enabled: bool = False,
-                 test_key: Optional[str] = None):
+                 test_key: Optional[str] = None, play_sound: Optional[Callable[[str], None]] = None):
         super().__init__(parent)
 
         self.test_data = test_data
@@ -75,10 +73,8 @@ class TestEvaluationDialog(QDialog):
         self.history_best_percent: Optional[float] = None
         self._load_history_local()
 
-        self._sound_player = None 
-        if vlc:
-            self._vlc_instance = vlc.Instance()
-            self._sound_player = self._vlc_instance.media_player_new()
+        # Función que reproduce un wav (la ventana principal pasa player.play_effect). Así no se crea otra instancia de VLC por cada test.
+        self._play_effect = play_sound
 
         self.setup_ui()
         self._update_history_ui()
@@ -154,7 +150,7 @@ class TestEvaluationDialog(QDialog):
                         self.restoreGeometry(geo_bytes)
                         geometry_restored = True
             except Exception as e:
-                print(f"Error restaurando geometría: {e}")
+                log.warning("Error restaurando geometría del test: %s", e)
 
         # Si no se restauró (primera vez), usar tamaño por defecto.
         if not geometry_restored:
@@ -398,38 +394,23 @@ class TestEvaluationDialog(QDialog):
             geo_hex = self.saveGeometry().toHex().data().decode('utf-8')
             self.data_manager.set_setting("TestEvaluationDialog/geometry", geo_hex)
         except Exception as e:
-            print(f"Error guardando geometría del test: {e}")
+            log.warning("Error guardando geometría del test: %s", e)
 
-        # 2. Detener sonido si está sonando.
-        if self._sound_player and self._sound_player.is_playing():
-            self._sound_player.stop()
-
-        # 3. Llamar al método padre para cerrar efectivamente.
+        # 2. Llamar al método padre para cerrar efectivamente.
         super().done(result)
 
     # =================================================
     # ESTILOS (APPLY_STYLES)
     # =================================================
 
+    # Solo tamaños y márgenes: los colores de cada tema los pone la hoja de estilo global (app/gui/styles.py).
     def apply_styles(self):
-        if self.dark_mode_enabled:
-            self.setStyleSheet("""
-                QDialog { background-color: #353535; color: white; }
-                QLabel { color: white; }
-                QPushButton { background-color: #444; color: white; border: 1px solid #666; padding: 6px; border-radius: 3px; font-size: 10pt; }
-                QPushButton:hover { background-color: #555; }
-                QPushButton:disabled { color: #888; border-color: #555; }
-                QTextEdit { background-color: #222; color: white; border: 1px solid #555; }
-                QRadioButton { color: white; font-size: 12pt; }
-                QScrollArea { background-color: transparent; border: none; }
-                QWidget#scrollContent { background-color: transparent; }
-            """)
-        else:
-            self.setStyleSheet("""
-                QRadioButton { font-size: 12pt; }
-                QPushButton { padding: 6px; font-size: 10pt; }
-                QScrollArea { background-color: transparent; border: none; }
-            """)
+        self.setStyleSheet("""
+            QRadioButton { font-size: 12pt; }
+            QPushButton { padding: 6px; font-size: 10pt; }
+            QScrollArea { background-color: transparent; border: none; }
+            QWidget#scrollContent { background-color: transparent; }
+        """)
 
     # =================================================
     # ACTUALIZAR UI HISTORIAL (_UPDATE_HISTORY_UI)
@@ -578,13 +559,12 @@ class TestEvaluationDialog(QDialog):
     # =================================================
 
     def _play_sound(self, sound_type):
-        if not self._sound_player: return
+        if not self._play_effect:
+            return
         filename = "correct_answer.wav" if sound_type == "correct" else "wrong_answer.wav"
         path = resource_path(os.path.join("assets", "audio", filename))
         if os.path.exists(path):
-            media = self._vlc_instance.media_new(path)
-            self._sound_player.set_media(media)
-            self._sound_player.play()
+            self._play_effect(path)
 
     # =================================================
     # BOTÓN COMPROBAR (_ON_CHECK)
@@ -792,6 +772,4 @@ class TestEvaluationDialog(QDialog):
         h_btn.addWidget(btn)
         h_btn.addStretch()
         l.addLayout(h_btn)
-        if self.dark_mode_enabled:
-            d.setStyleSheet("QDialog { background-color: #353535; color: white; } QLabel { color: white; } QTableWidget { background-color: #222; color: white; gridline-color: #555; } QHeaderView::section { background-color: #444; color: white; } QPushButton { background-color: #444; color: white; border: 1px solid #666; padding: 6px; }")
         d.exec()

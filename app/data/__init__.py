@@ -1,5 +1,6 @@
-# =================================================
-# IMPORTACIONES NECESARIAS
-# =================================================
+"""
+Paquete de persistencia: DataManager (lectura/escritura de los datos del usuario).
 
-from .data_manager import DataManager
+Los módulos se importan directamente (ej: from app.data.data_manager import DataManager);
+así importar un submódulo no arrastra al resto del paquete.
+"""

@@ -40,6 +40,14 @@ def get_project_root() -> str:
 # Genera una ruta absoluta correcta para cargar archivos externos (imágenes, iconos, audios), independientemente de si el programa está instalado o en desarrollo.
 # Se debe usar siempre en lugar de rutas relativas simples.
 
+def get_app_data_dir() -> str:
+    """
+    Carpeta donde se guardan los datos del usuario y el registro de mensajes.
+    Windows: %LOCALAPPDATA%\\JLMLSoft. Otros sistemas: ~/JLMLSoft (ubicación de versiones anteriores).
+    """
+    from app.config import DATA_FOLDER_NAME
+    return os.path.join(os.getenv('LOCALAPPDATA', os.path.expanduser('~')), DATA_FOLDER_NAME)
+
 def resource_path(relative_path: str) -> str:
     """
     Devuelve la ruta absoluta a un recurso, compatible con PyInstaller.

@@ -12,12 +12,12 @@ lateral. Se encarga de pintar de verde los videos vistos y manejar los iconos.
 
 import os
 from PyQt6.QtWidgets import QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator
-from PyQt6.QtGui import QIcon, QBrush, QColor, QFont
+from PyQt6.QtGui import QIcon, QBrush, QColor
 from PyQt6.QtCore import Qt
 
 from app.config import VIDEO_EXTS, AUDIO_EXTS
 from app.utils.paths import resource_path
-from app.utils.helpers import format_date_name, safe_relpath, get_media_path
+from app.utils.helpers import format_date_name, safe_relpath, get_media_path, natural_sort_key
 from app.data.data_manager import DataManager
 
 # =================================================
@@ -92,7 +92,7 @@ class CourseTreeManager:
     def build_video_tree(self, root_path: str):
         self.tree.clear()
         try:
-            entries = sorted(os.listdir(root_path))
+            entries = sorted(os.listdir(root_path), key=natural_sort_key)
         except OSError:
             return
 
@@ -119,7 +119,7 @@ class CourseTreeManager:
             chapter_item.setFont(0, f_bold)
             
             try:
-                sub_files = sorted(os.listdir(full_path))
+                sub_files = sorted(os.listdir(full_path), key=natural_sort_key)
             except OSError:
                 continue
 
@@ -159,7 +159,7 @@ class CourseTreeManager:
 
     def _build_audio_recursive(self, parent_item, current_path):
         try:
-            entries = sorted(os.listdir(current_path))
+            entries = sorted(os.listdir(current_path), key=natural_sort_key)
         except OSError:
             return
 
@@ -233,7 +233,7 @@ class CourseTreeManager:
                 root_t.setText(0, "Test/Evaluaciones")
                 f = root_t.font(0); f.setItalic(True); root_t.setFont(0, f)
                 
-                for t_file in sorted(test_files):
+                for t_file in sorted(test_files, key=natural_sort_key):
                     t_item = QTreeWidgetItem(root_t)
                     t_item.setText(0, os.path.splitext(t_file)[0])
                     t_item.setIcon(0, self.icon_test)

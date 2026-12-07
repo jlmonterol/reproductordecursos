@@ -15,6 +15,9 @@ import shutil
 import datetime
 import subprocess
 import sys
+import logging
+
+log = logging.getLogger(__name__)
 
 # =================================================
 # CLASE FILEMANAGER (GESTOR DE ARCHIVOS)
@@ -119,6 +122,6 @@ class FileManager:
                 subprocess.Popen([executable, path], **kwargs)
                 return True
             except OSError as e:
-                print(f"Error intentando abrir el IDE '{executable}': {e}")
+                log.error("Error intentando abrir el IDE '%s': %s", executable, e)
 
         return False

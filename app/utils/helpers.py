@@ -62,6 +62,17 @@ def get_media_path(info: dict) -> str:
     return info.get("path") or info.get("audio_path") or info.get("video_path") or ""
 
 # =================================================
+# FUNCIÓN NATURAL_SORT_KEY (ORDEN NATURAL)
+# =================================================
+
+# Clave para sorted() que compara los números por su valor: "2 - Tema" va antes que "10 - Tema" (el orden alfabético puro los invertía).
+# Tampoco distingue mayúsculas/minúsculas.
+
+def natural_sort_key(name: str):
+    return [(0, int(part), "") if part.isdigit() else (1, 0, part.casefold())
+            for part in re.split(r"(\d+)", name) if part]
+
+# =================================================
 # FUNCIÓN FORMAT_PLAYBACK_RATE (VELOCIDAD)
 # =================================================
 

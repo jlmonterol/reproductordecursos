@@ -12,7 +12,7 @@ las preguntas y respuestas para que test_dialog.py las use.
 
 import os
 import json
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any
 
 from app.config import VIDEO_EXTS
 

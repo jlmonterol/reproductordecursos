@@ -1,4 +1,4 @@
-""""
+"""
 Función: La ventana principal y orquestador central.
 
 Es el archivo más grande e importante. Conecta todo: crea los paneles, botones, menús y conecta
@@ -12,40 +12,32 @@ teclado (atajos) y la disposición general.
 # =================================================
 
 import os
-import sys
-import csv
-import datetime
-import html
-import re
-import shutil
+import logging
 from typing import Optional
 
 
 # Importamos todos los widgets necesarios de PyQt6
 
 from PyQt6.QtWidgets import (
-    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter, 
-    QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator, 
-    QLabel, QPushButton, QSlider, QFrame, QCheckBox, 
-    QTextBrowser, QTextEdit, QScrollArea, QFileDialog, QMessageBox, 
-    QApplication, QMenu, QStyle, QSizePolicy, QDialog, QRadioButton,
-    QDialogButtonBox, QButtonGroup, QSpacerItem
-    
+    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter,
+    QTreeWidget, QTreeWidgetItemIterator, QLabel, QPushButton, QSlider, QFrame, QCheckBox,
+    QTextBrowser, QScrollArea, QFileDialog, QMessageBox,
+    QApplication, QSizePolicy, QDialog
 )
 from PyQt6.QtCore import Qt, QSize, QEvent, QTimer, QUrl, QByteArray
-from PyQt6.QtGui import QIcon, QAction, QDesktopServices, QPixmap, QColor, QPalette, QKeySequence, QShortcut
+from PyQt6.QtGui import QIcon, QDesktopServices, QKeySequence, QShortcut
 
 # Importaciones de NUESTRA arquitectura
 
-from app.config import VIDEO_EXTS, AUDIO_EXTS, APP_NAME, DEFAULT_VOLUME
+from app.config import (VIDEO_EXTS, AUDIO_EXTS, APP_NAME, DEFAULT_VOLUME,
+                        AUTHOR, CONTACT_EMAIL, FOOTER_EMAIL_SUBJECT, COPYRIGHT_YEAR)
 from app.utils.paths import resource_path
-from app.utils.helpers import (format_ms_to_time, clean_title_text, format_date_name, text_to_html_link,
-                               safe_relpath, get_media_path)
+from app.utils.helpers import (format_ms_to_time, format_playback_rate, clean_title_text, format_date_name, text_to_html_link,
+                               safe_relpath, get_media_path, natural_sort_key)
 from app.data.data_manager import DataManager
 from app.logic.player_ctrl import PlayerController
 from app.logic.scanner import CourseScanner
 from app.logic.pomodoro import PomodoroTimer
-from app.logic.file_manager import FileManager
 
 # Widgets y Diálogos Propios
 
@@ -58,33 +50,15 @@ from app.gui.dialogs.options_dialog import OptionsDialog
 from app.gui.dialogs.pomodoro_dialog import PomodoroDialog
 from app.gui.dialogs.test_dialog import TestEvaluationDialog
 from app.gui.dialogs.export_dialog import ExportNotesDialog
+from app.gui.dialogs.message_dialogs import show_info, ask_confirmation, show_course_info as show_course_info_dialog
+from app.gui.exercise_actions import ExerciseActions, EXERCISE_PREFIXES, find_exercise_folder
 from app.gui.tree_manager import CourseTreeManager
-from app.gui.styles import apply_dark_theme, apply_light_theme
+from app.gui.styles import apply_theme, slider_qss, title_color, time_label_color, link_color
 
+log = logging.getLogger(__name__)
 
-# =================================================
-# CLASE CUSTOMTEXTBROWSER (NAVEGADOR MEJORADO)
-# =================================================
-
-# Una pequeña subclase de QTextBrowser para tener un menú contextual (Clic derecho) en ESPAÑOL (Copiar, Seleccionar todo), ya que el de Qt viene en inglés por defecto. (Posible uso para cambiar el idioma a la interfaz)
-class CustomTextBrowser(QTextBrowser):
-    def contextMenuEvent(self, event):
-        menu = QMenu(self)
-        action_copy = menu.addAction("Copiar")
-        action_copy.triggered.connect(self.copy)
-        if not self.textCursor().hasSelection():
-            action_copy.setEnabled(False)
-        
-        action_select_all = menu.addAction("Seleccionar todo")
-        action_select_all.triggered.connect(self.selectAll)
-        
-        anchor_url = self.anchorAt(event.pos())
-        if anchor_url:
-            menu.addSeparator()
-            action_link = menu.addAction("Copiar enlace")
-            action_link.triggered.connect(lambda: QApplication.clipboard().setText(anchor_url))
-        
-        menu.exec(event.globalPos())
+# Tipos de ítem del árbol que son reproducibles ("media" = vídeo, "audio" = grabación).
+MEDIA_TYPES = ("media", "audio")
 
 # =================================================
 # CLASE MAINWINDOW (VENTANA PRINCIPAL)
@@ -113,9 +87,17 @@ class MainWindow(QMainWindow):
         self.player.set_volume(self.data_manager.get_setting("volume", DEFAULT_VOLUME))
         self.is_audio_mode = False
 
+        # Acciones sobre carpetas de ejercicios (copiar al directorio de trabajo / abrir en el IDE).
+        self.exercise_actions = ExerciseActions(self, self.data_manager)
+
+        # Modos de reproducción (botones "Repetir" y "Reproducción continua").
+        self.repeat_enabled = False
+        self.continuous_enabled = False
+
         # Variables de estado interno.
         self.course_path = ""
         self.current_media_info = {} # Diccionario con info del video actual.
+        self.desc_text = None # Texto de la descripción del medio actual (se repinta al cambiar de tema).
 
         # Cargar preferencia de tema guardada (Oscuro/Claro)
         self.dark_mode = (self.data_manager.get_theme() == "dark")
@@ -177,30 +159,13 @@ class MainWindow(QMainWindow):
         # Esto le dice a VLC "pinta el video dentro de este widget negro".
         self.player.set_video_output(self.videoWidget)
 
-        # 5. Aplicar Tema Inicial.
-        
-        if self.dark_mode:
-            self.apply_dark_theme()
-        else:
-            self.apply_light_theme()
+        # 5. Aplicar Tema Inicial (paleta, hoja de estilo global, iconos, títulos y slider).
+        self._apply_theme()
 
-        # 6. Filtro de eventos global (Para detectar teclas especiales si es necesario).
-        self.installEventFilter(self)
-        
-        # 7. Ajustes finales visuales.
-
-        # Esto asegura que los colores del slider y títulos sean correctos al iniciar
-        self._apply_slider_style()
-        self._apply_title_styles()
-        
-        # Forzar color inicial del tiempo
-        time_color = "#dddddd" if self.dark_mode else "#333333"
-        self.lbl_time.setStyleSheet(f"color: {time_color};")
-        
-        # 8. Restaurar estado previo (Posición de ventana, tamaño de paneles)
+        # 6. Restaurar estado previo (Posición de ventana, tamaño de paneles)
         self._restore_ui_state()
 
-        # 9. Inicializar atajos de teclado (Shortcuts)
+        # 7. Inicializar atajos de teclado (Shortcuts)
         self.setup_shortcuts()
      
     # =================================================
@@ -296,83 +261,64 @@ class MainWindow(QMainWindow):
             # Tiempo cumplido: Saltar al siguiente.
             self._cancel_countdown()
             
-            # Ejecutar el siguiente video.
-            if self.next_item_candidate:
-                self.tree.setCurrentItem(self.next_item_candidate)
-            # Recuperar data para cargar.
-                data = self.next_item_candidate.data(0, Qt.ItemDataRole.UserRole)
-                self.load_media(data)
-            else:
-                self.play_next()
+            # Ejecutar el siguiente video (el candidato calculado al terminar o, si no hay, el siguiente del árbol).
+            item = self.next_item_candidate or self._adjacent_media_item(+1)
+            self._play_item(item)
 
-    # ===============================================================
-    # BÚSQUEDA DEL SIGUIENTE ÍTEM (_FIND_NEXT_ITEM_CANDIDATE)
-    # ===============================================================
-    
-    # Recorre el árbol linealmente para encontrar qué nodo sigue al actual sin reproducirlo todavía.
+    # =================================================
+    # NAVEGACIÓN ENTRE PISTAS (ANTERIOR / SIGUIENTE)
+    # =================================================
 
-    def _find_next_item_candidate(self):
-        if not self.current_media_info: return None
-        # ... (Lógica de iteración sobre QTreeWidgetItemIterator) ...
-        # (Código omitido para brevedad, ver archivo original)
-        # Devuelve el QTreeWidgetItem siguiente o None.
-
-        # Recuperar ruta actual de forma segura
-        current_full_path = (self.current_media_info.get("path") or 
-                             self.current_media_info.get("audio_path") or 
-                             self.current_media_info.get("video_path"))
-
+    # Recorre el árbol en orden y devuelve solo los nodos reproducibles (vídeo/audio).
+    def _media_items(self):
+        items = []
         iterator = QTreeWidgetItemIterator(self.tree)
-        current_found = False
-        
         while iterator.value():
             item = iterator.value()
             data = item.data(0, Qt.ItemDataRole.UserRole)
-            
-            if not data:
-                iterator += 1
-                continue
-
-            item_path = data.get("path") or data.get("audio_path") or data.get("video_path")
-            item_type = data.get("type")
-
-            if not current_found:
-                if item_path and item_path == current_full_path:
-                    current_found = True
-            elif current_found:
-                if item_type in ["media", "video", "audio"]:
-                    return item
-            
+            if data and data.get("type") in MEDIA_TYPES:
+                items.append(item)
             iterator += 1
+        return items
+
+    # Devuelve el nodo reproducible anterior (step=-1) o siguiente (step=+1) al actual, o None.
+    def _adjacent_media_item(self, step: int):
+        current_path = get_media_path(self.current_media_info)
+        if not current_path:
+            return None
+        items = self._media_items()
+        for index, item in enumerate(items):
+            if get_media_path(item.data(0, Qt.ItemDataRole.UserRole)) == current_path:
+                target = index + step
+                return items[target] if 0 <= target < len(items) else None
         return None
+
+    # Selecciona un nodo en el árbol y lo reproduce.
+    def _play_item(self, item):
+        if item is None:
+            return
+        self.tree.setCurrentItem(item)
+        self.load_media(item.data(0, Qt.ItemDataRole.UserRole))
+
+    def play_next(self):
+        self._cancel_countdown()
+        self._play_item(self._adjacent_media_item(+1))
+
+    def play_previous(self):
+        self._cancel_countdown()
+        self._play_item(self._adjacent_media_item(-1))
 
     # =================================================
     # CONFIGURACIÓN DE UI (SETUP_UI)
     # =================================================
-    
+
     # Construye toda la estructura visual: Paneles, Botones, Sliders, Layouts.
- 
+    # Los colores de cada tema se aplican después en _apply_theme().
+
     def setup_ui(self):
         # 1. Splitter Principal (Divide Panel Izquierdo / Panel Derecho)
         self.main_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.setCentralWidget(self.main_splitter)
-
-        # Estilo para los separadores
-        self.setStyleSheet("""
-            QSplitter::handle {
-                background-color: #a0a0a0;
-            }
-            QSplitter::handle:horizontal {
-                width: 4px;  /* Aumentado de 4px a 10px */
-            }
-            QSplitter::handle:vertical {
-                height: 4px; /* Aumentado de 4px a 10px */
-            }
-            /* Opcional: Un efecto hover para que se ilumine al pasar el mouse */
-            QSplitter::handle:hover {
-                background-color: #42a5f5; 
-            }
-        """)
 
         # --- PANEL IZQUIERDO (Navegación) --- #
         
@@ -468,17 +414,15 @@ class MainWindow(QMainWindow):
         lbl_created.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_created.setStyleSheet("font-weight: bold;")
         
-        lbl_name = QLabel("Jose Luis Montero Laguado")
+        # Autor, correo y año salen de app/config.py (un único lugar para actualizarlos).
+        lbl_name = QLabel(AUTHOR)
         lbl_name.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        # Texto del asunto codificado (los espacios son %20)
-        subject = "Muchas%20gracias%20por%20compartir%20el%20Reproductor%20de%20Cursos"
-        
-        self.lbl_email = EmailLabel(f'<a href="mailto:jlmonterol@outlook.com?subject={subject}">jlmonterol@outlook.com</a>')
+        self.lbl_email = EmailLabel(f"mailto:{CONTACT_EMAIL}?subject={FOOTER_EMAIL_SUBJECT}", CONTACT_EMAIL)
         self.lbl_email.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_email.setToolTip("Se abre tu correo… ¡y espero tu mensaje alegre! ;)")
-        
-        lbl_year = QLabel("2025")
+
+        lbl_year = QLabel(COPYRIGHT_YEAR)
         lbl_year.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lbl_year.setStyleSheet("font-weight: bold;")
         
@@ -610,7 +554,6 @@ class MainWindow(QMainWindow):
         self.slider_seek = QSlider(Qt.Orientation.Horizontal)
         self.slider_seek.setRange(0, 1000)
         self.slider_seek.setMinimumHeight(30)
-        self.slider_seek.sliderMoved.connect(self._on_slider_moved)
         self.slider_seek.sliderPressed.connect(self._on_slider_pressed)
         self.slider_seek.sliderReleased.connect(self._on_slider_released)
         controls_layout.addWidget(self.slider_seek)
@@ -715,8 +658,6 @@ class MainWindow(QMainWindow):
         btn_faster = QPushButton("Más rápido")
         btn_faster.setToolTip("Aumentar velocidad de reproducción en 0.1x. (Ctrl + +)")
         btn_faster.clicked.connect(lambda: self.change_speed(0.1))
-        self.lbl_speed = QLabel("x1.0")
-        self.lbl_speed.setVisible(False)
         
         row_c3.addWidget(btn_slower)
         row_c3.addWidget(self.btn_normal_speed)
@@ -755,7 +696,8 @@ class MainWindow(QMainWindow):
         self.desc_widget = QWidget()
         desc_layout = QVBoxLayout(self.desc_widget)
         desc_layout.addWidget(QLabel("<b>Descripción del audio/vídeo:</b>"))
-        self.txt_desc = CustomTextBrowser() # Navegador HTML.
+        # Navegador HTML (enlaces clicables). Su menú contextual sale en español gracias a la traducción de Qt cargada en main.py.
+        self.txt_desc = QTextBrowser()
         self.txt_desc.setOpenExternalLinks(True)
         desc_layout.addWidget(self.txt_desc)
         
@@ -804,11 +746,6 @@ class MainWindow(QMainWindow):
         self.tree.viewport().installEventFilter(self)
                 
         self.slider_pressed = False
-        
-        # Inicialización de iconos y estilos
-        self._update_icons()
-        self._apply_title_styles()
-        self._apply_slider_style()
 
     # =================================================
     # RESTAURAR ESTADO UI (_RESTORE_UI_STATE)
@@ -836,96 +773,13 @@ class MainWindow(QMainWindow):
     #   APLICAMOS ESTILOS A LOS TITULOS
     # =================================================
 
-    # Pinta el slider de progreso con CSS según el tema (Azul/Gris en Dark mode, etc.).
+    # Tamaño y color de los títulos del encabezado (curso, capítulo y medio).
 
     def _apply_title_styles(self):
-        color = "#ffffff" if self.dark_mode else "#000000"
-        
-        # Usamos tu nueva lógica de estilos
+        color = title_color(self.dark_mode)
         self.lbl_course_title.setStyleSheet(f"font-size: 21px; font-weight: bold; color: {color};")
         self.lbl_chapter_title.setStyleSheet(f"font-size: 18px; font-weight: bold; color: {color};")
         self.lbl_media_title.setStyleSheet(f"font-size: 16px; color: {color};")
-
-    # =================================================
-    # ESTILOS VISUALES (_APPLY_SLIDER_STYLE / TITLE)
-    # =================================================
-    
-    # Aplica hojas de estilo CSS (QSS) complejas para personalizar la apariencia de los sliders (barras de desplazamiento) según el tema.
-
-    def _apply_slider_style(self):
-        
-        # Colores comunes
-        GROOVE_HEIGHT = "10px"
-        HANDLE_SIZE = "24px"
-        HANDLE_RADIUS = "4px"
-        BLUE_ACCENT = "#3a8ee6"
-
-        if self.dark_mode:
-            css = f"""
-                QSlider::groove:horizontal {{
-                    border: 1px solid #3a3a3a;
-                    background: #2b2b2b;
-                    height: {GROOVE_HEIGHT};
-                    border-radius: 4px;
-                }}
-                QSlider::sub-page:horizontal {{
-                    background: {BLUE_ACCENT};
-                    border: 1px solid {BLUE_ACCENT};
-                    height: {GROOVE_HEIGHT};
-                    border-radius: 4px;
-                }}
-                QSlider::add-page:horizontal {{
-                    background: #2b2b2b;
-                    border: 1px solid #3a3a3a;
-                    height: {GROOVE_HEIGHT};
-                    border-radius: 4px;
-                }}
-                QSlider::handle:horizontal {{
-                    background: #505050;
-                    border: 1px solid #6c6c6c;
-                    width: {HANDLE_SIZE};
-                    height: {HANDLE_SIZE};
-                    margin: -7px 0;
-                    border-radius: {HANDLE_RADIUS};
-                }}
-                QSlider::handle:horizontal:hover {{
-                    background: #606060;
-                }}
-            """
-        else:
-            css = f"""
-                QSlider::groove:horizontal {{
-                    border: 1px solid #c0c0c0;
-                    background: #e0e0e0;
-                    height: {GROOVE_HEIGHT};
-                    border-radius: 4px;
-                }}
-                QSlider::sub-page:horizontal {{
-                    background: {BLUE_ACCENT};
-                    border: 1px solid {BLUE_ACCENT};
-                    height: {GROOVE_HEIGHT};
-                    border-radius: 4px;
-                }}
-                QSlider::add-page:horizontal {{
-                    background: #e0e0e0;
-                    border: 1px solid #c0c0c0;
-                    height: {GROOVE_HEIGHT};
-                    border-radius: 4px;
-                }}
-                QSlider::handle:horizontal {{
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #f6f6f6, stop:1 #dadada);
-                    border: 1px solid #888;
-                    width: {HANDLE_SIZE};
-                    height: {HANDLE_SIZE};
-                    margin: -7px 0;
-                    border-radius: {HANDLE_RADIUS};
-                }}
-                QSlider::handle:horizontal:hover {{
-                    background: #ffffff;
-                }}
-            """
-        
-        self.slider_seek.setStyleSheet(css)
 
     # =================================================
     # SLOTS DEL REPRODUCTOR (_ON_PLAYER_...)
@@ -935,8 +789,6 @@ class MainWindow(QMainWindow):
     
     # Actualiza el label de tiempo (00:00 / 10:00).
     def _on_player_time_changed(self, current_ms, total_ms):
-        from app.utils.helpers import format_ms_to_time, format_playback_rate
-        
         if total_ms > 0:
             current_str = format_ms_to_time(current_ms)
             total_str = format_ms_to_time(total_ms)
@@ -994,10 +846,6 @@ class MainWindow(QMainWindow):
         val = self.slider_seek.value()
         self.player.set_position(val / 1000.0)
 
-    def _on_slider_moved(self, val):
-        if self.slider_pressed:
-            pass
-
     # =================================================
     #   INICIALIZACIÓN DEL CURSO
     # =================================================
@@ -1031,6 +879,7 @@ class MainWindow(QMainWindow):
         self.chk_completed.setEnabled(False)
         self.chk_completed.blockSignals(False)
         self.notes_editor.clear()
+        self.desc_text = None
         self.txt_desc.clear()
         self._clear_related_files()
 
@@ -1040,16 +889,16 @@ class MainWindow(QMainWindow):
         self.lbl_course_title.setText(os.path.basename(path))
         self.lbl_chapter_title.setText("...")
         if is_audio:
-            self._build_audio_tree(path)
+            self.tree_manager.build_audio_tree(path)
             self.lbl_media_title.setText("Selecciona un audio")
         else:
-            self._build_tree(path)
+            self.tree_manager.build_video_tree(path)
             self.lbl_media_title.setText("Selecciona un vídeo")
 
         self.is_audio_mode = is_audio
         self.videoWidget.set_audio_mode(is_audio)
         self._apply_title_styles()
-        self._load_course_image(path)
+        self.img_course.load_from_folder(path)
 
     # =============================================================
     #   GESTIÓN DEL ÁRBOL Y ARCHIVOS
@@ -1063,13 +912,6 @@ class MainWindow(QMainWindow):
         if path:
             self._open_course(path)
 
-    # Recorre carpetas y archivos recursivamente para llenar el árbol de navegación lateral.
-
-    def _build_tree(self, root_path):
-        # Delegamos TODO al manager
-        self.tree_manager.set_course_path(root_path)
-        self.tree_manager.build_video_tree(root_path)
-
     # Maneja el clic en el árbol. Si es video/audio, lo carga; si es test, abre el diálogo de evaluación.
 
     def _on_tree_item_clicked(self, item, col):
@@ -1080,7 +922,7 @@ class MainWindow(QMainWindow):
         item_type = data.get("type")
         
         # Aceptar cualquier tipo de medio.
-        if item_type in ["media", "video", "audio"]:
+        if item_type in MEDIA_TYPES:
             self.load_media(data)
             
         elif item_type == "test":
@@ -1095,7 +937,7 @@ class MainWindow(QMainWindow):
             
         # Verificar que sea un tipo válido (video o audio) OJO Usamos get() para evitar errores si la clave no existe.
         item_type = info.get("type")
-        if item_type in ("media", "video", "audio"):
+        if item_type in MEDIA_TYPES:
             
             # Recuperar ruta de forma segura.
             full_path = get_media_path(info)
@@ -1109,7 +951,7 @@ class MainWindow(QMainWindow):
             self.data_manager.set_video_completed(self.course_path, rel_path, new_state)
             
             # 2. Pintar de verde/blanco inmediatamente.
-            self._update_item_color(item)
+            self.tree_manager.update_item_color(item)
             
             # 3. Si justo es el archivo que estoy reproduciendo, mover el checkbox también.
             if self.current_media_info:
@@ -1117,14 +959,6 @@ class MainWindow(QMainWindow):
                     self.chk_completed.blockSignals(True)
                     self.chk_completed.setChecked(new_state)
                     self.chk_completed.blockSignals(False)
-
-    # Elimina la numeración 'XX - ' del inicio si existe.
-
-    def _clean_title_text(self, text):
-        parts = text.split(" - ", 1)
-        if len(parts) > 1 and parts[0].strip().isdigit():
-            return parts[1].strip()
-        return text
     
     # =================================================
     # CARGA DE MEDIOS (LOAD_MEDIA)
@@ -1139,7 +973,7 @@ class MainWindow(QMainWindow):
         raw_path = get_media_path(info)
 
         if not raw_path or not os.path.exists(raw_path):
-            print(f"Error: Archivo no encontrado: {raw_path}")
+            log.error("Archivo no encontrado: %s", raw_path)
             return
 
         # Guardar los apuntes del medio anterior antes de cambiar (antes se perdían sin aviso).
@@ -1197,26 +1031,16 @@ class MainWindow(QMainWindow):
         notes = self.data_manager.get_notes(self.course_path, rel_path)
         self.notes_editor.set_notes(notes)
         
-        # 5. Carga de Descripción (USANDO HELPER HTML).
-        base_path = os.path.splitext(file_path)[0]
-        desc_text = "Sin descripción."
-
-        """        
-        if os.path.exists(base_path + ".md"):
-            with open(base_path + ".md", "r", encoding="utf-8") as f: desc_text = f.read()
-        elif os.path.exists(base_path + ".txt"):
-            with open(base_path + ".txt", "r", encoding="utf-8") as f: desc_text = f.read()
-        """
-
-        if os.path.exists(base_path + ".txt"):
-            with open(base_path + ".txt", "r", encoding="utf-8") as f: 
-                desc_text = f.read()
-
-        # Aquí usamos el helper nuevo que escapa HTML y crea enlaces.
-        link_color = "#66ccff" if self.dark_mode else "#0000ff"
-        final_html = text_to_html_link(desc_text, link_color)
-        
-        self.txt_desc.setHtml(final_html)
+        # 5. Carga de Descripción: un .txt con el mismo nombre que el medio.
+        self.desc_text = "Sin descripción."
+        desc_path = os.path.splitext(file_path)[0] + ".txt"
+        if os.path.exists(desc_path):
+            try:
+                with open(desc_path, "r", encoding="utf-8") as f:
+                    self.desc_text = f.read()
+            except (OSError, UnicodeDecodeError) as e:
+                log.warning("No se pudo leer la descripción %s: %s", desc_path, e)
+        self._render_description()
 
         # 6. Cargar Archivos Relacionados (Ejercicios).
         parent_dir = info.get("parent_dir") or info.get("chapter_dir")
@@ -1226,8 +1050,11 @@ class MainWindow(QMainWindow):
         # 7. El foco pasa al vídeo para que las flechas y la barra espaciadora controlen la reproducción (en el árbol, las flechas sirven para navegar).
         self.videoWidget.setFocus()
 
-    def _update_item_color(self, item):
-        self.tree_manager.update_item_color(item)
+    # Pinta la descripción como HTML (escapado y con enlaces clicables) con el color de enlace del tema actual.
+    def _render_description(self):
+        if self.desc_text is None:
+            return
+        self.txt_desc.setHtml(text_to_html_link(self.desc_text, link_color(self.dark_mode)))
 
     def _on_completed_toggled(self, checked):
         if not self.current_media_info: return
@@ -1243,7 +1070,7 @@ class MainWindow(QMainWindow):
         # Actualizar color en el árbol
         current_item = self.tree.currentItem()
         if current_item:
-            self._update_item_color(current_item)
+            self.tree_manager.update_item_color(current_item)
 
     # =================================================
     # GESTIÓN DE APUNTES (SAVE_NOTES)
@@ -1253,7 +1080,7 @@ class MainWindow(QMainWindow):
 
     def save_notes(self):
         if self._write_current_notes():
-            self._show_custom_info("Guardado", "Los apuntes se han guardado correctamente.")
+            show_info(self, "Guardado", "Los apuntes se han guardado correctamente.")
 
     # Escribe en la base de datos los apuntes del medio actual (en HTML). Devuelve True si se guardaron.
     def _write_current_notes(self) -> bool:
@@ -1282,7 +1109,7 @@ class MainWindow(QMainWindow):
         # 1. Pregunta de confirmación (Restaurada)
         test_name = os.path.splitext(os.path.basename(info["path"]))[0]
         
-        if not self._show_custom_confirmation("Confirmar evaluación", f"¿Estás seguro de presentar la evaluación: '{test_name}'?"):
+        if not ask_confirmation(self, "Confirmar evaluación", f"¿Estás seguro de presentar la evaluación: '{test_name}'?"):
             return
 
         # 2. Carga y ejecución
@@ -1296,7 +1123,8 @@ class MainWindow(QMainWindow):
 
         dlg = TestEvaluationDialog(self, test_data, self.data_manager,
                                    self.course_path, test_name,
-                                   self.dark_mode, test_key=test_key)
+                                   self.dark_mode, test_key=test_key,
+                                   play_sound=self.player.play_effect)
         dlg.exec()
 
     # =================================================
@@ -1380,17 +1208,13 @@ class MainWindow(QMainWindow):
 
         # Mostrar mensaje (No bloqueante idealmente, o QDialog simple).
         msg = "¡Tiempo de estudio terminado!\nToma un descanso." if is_work_finished else "¡Descanso terminado!\n A estudiar."
-        self._show_custom_info("Pomodoro", f"{phase_name}\n\n{msg}")
+        show_info(self, "Pomodoro", f"{phase_name}\n\n{msg}")
 
     def _on_pomodoro_finished(self):
         self.is_pomodoro_active = False
         self.lbl_pomodoro_status.setText("¡Sesión completada!")
         self.lbl_pomodoro_status.setStyleSheet("color: #0000aa; font-weight: bold; font-size: 11pt;") # Azul final
-        self._show_custom_info("Felicidades", "Has completado todos los ciclos del Pomodoro.")
-
-    def _on_pomodoro_stopped(self):
-        self.is_pomodoro_active = False
-        self.lbl_pomodoro_status.setText("")
+        show_info(self, "Felicidades", "Has completado todos los ciclos del Pomodoro.")
 
     # --- NUEVOS MÉTODOS PARA PARPADEO Y PAUSA --- #
 
@@ -1443,7 +1267,7 @@ class MainWindow(QMainWindow):
     def _stop_pomodoro_and_notify(self):
         if self.is_pomodoro_active:
             self.pomodoro_logic.stop()
-            self._show_custom_info("Pomodoro", "El temporizador se ha detenido.")
+            show_info(self, "Pomodoro", "El temporizador se ha detenido.")
 
     # =================================================
     #   ACTUALIZACIÓN DE ICONOS DE BOTONES 
@@ -1492,122 +1316,27 @@ class MainWindow(QMainWindow):
     def toggle_theme(self):
         self.dark_mode = not self.dark_mode
         self.data_manager.set_theme("dark" if self.dark_mode else "light")
-        
-        if self.dark_mode:
-            self.apply_dark_theme()
-        else:
-            self.apply_light_theme()
-            
+        self._apply_theme()
+
+    # Aplica el tema actual a toda la ventana: paleta y hoja de estilo global (styles.py), iconos, títulos, slider, árbol, descripción y botones de ejercicios.
+    def _apply_theme(self):
+        apply_theme(self.dark_mode)
         self._update_icons()
         self._apply_title_styles()
-        self._apply_slider_style()
-        
-        # Forzar color inicial del tiempo
-        time_color = "#dddddd" if self.dark_mode else "#333333"
-        self.lbl_time.setStyleSheet(f"color: {time_color};")
+        self.slider_seek.setStyleSheet(slider_qss(self.dark_mode))
+        self.lbl_time.setStyleSheet(f"color: {time_label_color(self.dark_mode)};")
 
-        # Actualizar colores de items completados (Verde/Blanco)
-        iterator = QTreeWidgetItemIterator(self.tree)
-        
-        # --- Refrescar iconos de TEST ---
-        suffix = "_dark.svg" if self.dark_mode else "_light.svg"
-        test_icon_path = resource_path(os.path.join("assets", "images", f"test{suffix}"))
-        new_test_icon = QIcon(test_icon_path) if os.path.exists(test_icon_path) else QIcon()
+        # El árbol se repinta (colores de vistos e iconos de test) a través de su gestor.
+        if hasattr(self, "tree_manager"):
+            self.tree_manager.update_theme(self.dark_mode)
 
-        # Actualizar iconos y colores del árbol via manager
-        self.tree_manager.update_theme(self.dark_mode)
-
-        while iterator.value():
-            item = iterator.value()
-            self._update_item_color(item) # Tu lógica existente de colores
-            
-            # Lógica nueva para iconos
-            data = item.data(0, Qt.ItemDataRole.UserRole)
-            if data and data.get("type") == "test":
-                item.setIcon(0, new_test_icon)
-                
-            iterator += 1
-
-    def apply_dark_theme(self):
-        # ... (Tu configuración de paleta igual que antes) ...
-        QApplication.setStyle("Fusion")
-        palette = QPalette()
-        palette.setColor(QPalette.ColorRole.Window, QColor(53, 53, 53))
-        palette.setColor(QPalette.ColorRole.WindowText, Qt.GlobalColor.white)
-        palette.setColor(QPalette.ColorRole.Base, QColor(25, 25, 25))
-        palette.setColor(QPalette.ColorRole.AlternateBase, QColor(53, 53, 53))
-        palette.setColor(QPalette.ColorRole.ToolTipBase, Qt.GlobalColor.black)
-        palette.setColor(QPalette.ColorRole.ToolTipText, Qt.GlobalColor.white)
-        palette.setColor(QPalette.ColorRole.Text, Qt.GlobalColor.white)
-        palette.setColor(QPalette.ColorRole.Button, QColor(53, 53, 53))
-        palette.setColor(QPalette.ColorRole.ButtonText, Qt.GlobalColor.white)
-        palette.setColor(QPalette.ColorRole.BrightText, Qt.GlobalColor.red)
-        palette.setColor(QPalette.ColorRole.Link, QColor(42, 130, 218))
-        palette.setColor(QPalette.ColorRole.Highlight, QColor(42, 130, 218))
-        palette.setColor(QPalette.ColorRole.HighlightedText, Qt.GlobalColor.black)
-        QApplication.setPalette(palette)
-        
-        self.setStyleSheet("""
-            QToolTip { color: #ffffff; background-color: #2a82da; border: 1px solid white; }
-            QTreeWidget { background-color: #252525; color: white; }
-            QTextEdit, QTextBrowser { background-color: #303030; color: white; }
-            
-            /* --- ESTRATEGIA DE BORDES (DARK) --- */
-            
-            /* Base transparente: Hace que el área de agarre sea invisible */
-            QSplitter::handle { 
-                background: transparent; 
-            }
-
-            /* 1. BARRA VERTICAL (Izquierda vs Derecha) */
-            QSplitter::handle:horizontal {
-                width: 9px;                      /* Área total para agarrar */
-                border-left: 2px solid #505050;  /* LÍNEA FINA VISIBLE A LA IZQUIERDA */
-                border-right: 0px;               /* Resto transparente */
-            }
-
-            /* 2. BARRA HORIZONTAL (Video vs Notas) */
-            QSplitter::handle:vertical {
-                height: 9px;                     /* Área total para agarrar */
-                border-top: 2px solid #505050;   /* LÍNEA FINA VISIBLE ARRIBA */
-                border-bottom: 0px;              /* Resto transparente */
-            }
-
-            /* Efecto Hover: Cambiamos el color del BORDE, no del fondo */
-            QSplitter::handle:hover { 
-                border-color: #42a5f5; 
-            }
-        """)
-
-    def apply_light_theme(self):
-        QApplication.setStyle("Fusion")
-        QApplication.setPalette(QApplication.style().standardPalette())
-        
-        self.setStyleSheet("""
-            /* --- ESTRATEGIA DE BORDES (LIGHT) --- */
-            
-            QSplitter::handle { 
-                background: transparent; 
-            }
-
-            /* 1. BARRA VERTICAL */
-            QSplitter::handle:horizontal {
-                width: 9px;
-                border-left: 2px solid #c0c0c0;  /* Línea gris clara */
-                border-right: 0px;
-            }
-
-            /* 2. BARRA HORIZONTAL */
-            QSplitter::handle:vertical {
-                height: 9px;
-                border-top: 2px solid #c0c0c0;   /* Línea gris clara */
-                border-bottom: 0px;
-            }
-
-            QSplitter::handle:hover { 
-                border-color: #42a5f5; 
-            }
-        """)
+        # Enlaces del apunte abierto, descripción y botones de ejercicios usan colores/iconos del tema: se regeneran.
+        self.notes_editor.refresh_theme()
+        self.lbl_email.set_link_color(link_color(self.dark_mode))
+        self._render_description()
+        parent_dir = self.current_media_info.get("parent_dir") if self.current_media_info else None
+        if parent_dir:
+            self._load_related_files(parent_dir)
 
     # =================================================
     # PANTALLA COMPLETA (TOGGLE_FULLSCREEN)
@@ -1637,155 +1366,11 @@ class MainWindow(QMainWindow):
             self.is_video_fullscreen = False
             self.btn_fullscreen.setChecked(False)
 
-    # =================================================
-    # REPRODUCIR LA SIGUIENTE PISTA (AUDIO/VÍDEO)
-    # =================================================
-
-    # Lógica para encontrar y reproducir el siguiente archivo en la lista del árbol.
-
-    def play_next(self):
-        self._cancel_countdown()
-        if not self.current_media_info:
-            return
-
-        # 1. Obtener la ruta actual de forma segura (soporta audio, video o genérico).
-        current_full_path = (self.current_media_info.get("path") or 
-                             self.current_media_info.get("audio_path") or 
-                             self.current_media_info.get("video_path"))
-
-        iterator = QTreeWidgetItemIterator(self.tree)
-        current_found = False
-        
-        while iterator.value():
-            item = iterator.value()
-            data = item.data(0, Qt.ItemDataRole.UserRole)
-            
-            if not data:
-                iterator += 1
-                continue
-
-            # Obtener ruta del ítem que estamos revisando.
-            item_path = data.get("path") or data.get("audio_path") or data.get("video_path")
-            item_type = data.get("type")
-
-            # A. Buscar dónde estamos parados.
-            if not current_found:
-                # Comparamos rutas para saber si este es el item actual.
-                if item_path and item_path == current_full_path:
-                    current_found = True
-            
-            # B. Si ya encontramos el actual, buscamos el SIGUIENTE compatible.
-            elif current_found:
-                if item_type in ["media", "video", "audio"]:
-                    # ¡Encontrado! Seleccionar y reproducir
-                    self.tree.setCurrentItem(item)
-                    self.load_media(data)
-                    return
-            
-            iterator += 1
-
-    # =================================================
-    # REPRODUCIR LA ANTERIOR PISTA (AUDIO/VÍDEO)
-    # =================================================
-
-    # Lógica para encontrar y reproducir el anterior archivo en la lista del árbol.
-
-    def play_previous(self):
-        self._cancel_countdown()
-        if not self.current_media_info:
-            return
-
-        current_full_path = (self.current_media_info.get("path") or 
-                             self.current_media_info.get("audio_path") or 
-                             self.current_media_info.get("video_path"))
-
-        iterator = QTreeWidgetItemIterator(self.tree)
-        prev_media_item = None
-        prev_media_data = None
-        
-        while iterator.value():
-            item = iterator.value()
-            data = item.data(0, Qt.ItemDataRole.UserRole)
-            
-            if not data:
-                iterator += 1
-                continue
-
-            item_path = data.get("path") or data.get("audio_path") or data.get("video_path")
-            item_type = data.get("type")
-
-            # Si llegamos al actual...
-            if item_path and item_path == current_full_path:
-                # ...reproducimos el que teníamos guardado como "previo" (si existe).
-                if prev_media_data:
-                    self.tree.setCurrentItem(prev_media_item)
-                    self.load_media(prev_media_data)
-                return
-            
-            # Si no es el actual, pero es un medio válido, lo guardamos como candidato "previo".
-            if item_type in ["media", "video", "audio"]:
-                prev_media_item = item
-                prev_media_data = data
-            
-            iterator += 1
-
     def show_about(self):
         AboutDialog(self, self.dark_mode).exec()
         
     def show_options(self):
         OptionsDialog(self, self.data_manager).exec()
-
-    # ================================================================
-    # CARGUE DE LA IMAGEN DEL CURSO ESQUINA SUPERIOR IZQUIERDA 80x80
-    # ================================================================
-
-    # Busca una imagen (png/jpg) en la raíz del curso de forma robusta, prioriza archivos que contengan 'imagencurso' en el nombre.
-
-    def _load_course_image(self, path):
-        self.img_course.clear()
-        self.img_course.setText("Sin img")
-        
-        # Extensiones válidas (minúsculas)
-        valid_exts = [".png", ".jpg", ".jpeg"]
-        
-        try:
-            # Listar archivos y filtrar solo imágenes.
-            files = os.listdir(path)
-            image_files = [f for f in files if os.path.splitext(f)[1].lower() in valid_exts]
-            
-            if not image_files:
-                return
-
-            target_image = None
-            
-            # 1. Prioridad: Buscar coincidencia con "imagencurso" (insensible a mayúsculas).
-            for f in image_files:
-                if "imagencurso" in f.lower():
-                    target_image = f
-                    break
-            
-            # 2. Respaldo: Si no hay "imagencurso", usar la primera imagen encontrada.
-            if not target_image:
-                # Ordenamos alfabéticamente para tener consistencia.
-                image_files.sort()
-                target_image = image_files[0]
-            
-            # Construir ruta absoluta y NORMALIZADA (importante para Windows).
-            full_path = os.path.normpath(os.path.join(path, target_image))
-            
-            # Cargar imagen.
-            pixmap = QPixmap(full_path)
-            
-            if not pixmap.isNull():
-                # Escalar manteniendo aspecto.
-                scaled = pixmap.scaled(80, 80, Qt.AspectRatioMode.KeepAspectRatio, 
-                                     Qt.TransformationMode.SmoothTransformation)
-                self.img_course.setPixmap(scaled)
-            else:
-                print(f"Advertencia: Se encontró {target_image} pero no se pudo cargar (¿archivo corrupto?).")
-                
-        except Exception as e:
-            print(f"Error crítico cargando imagen: {e}")
 
     # --- LÓGICA DE BOTONES --- #
     
@@ -1803,7 +1388,6 @@ class MainWindow(QMainWindow):
         
         new_rate = max(0.5, min(new_rate, 3.0))
         self.player.set_rate(new_rate)
-        self.lbl_speed.setText(f"x{new_rate}")
 
     # =================================================
     # GESTIÓN DE EJERCICIOS Y ARCHIVOS
@@ -1823,16 +1407,16 @@ class MainWindow(QMainWindow):
         self._clear_related_files()
 
         try:
-            entries = sorted(os.listdir(folder))
+            entries = sorted(os.listdir(folder), key=natural_sort_key)
         except OSError as e:
-            print(f"No se pudo leer el directorio del capítulo: {e}")
+            log.warning("No se pudo leer el directorio del capítulo: %s", e)
             return
 
         for f in entries:
             full_p = os.path.join(folder, f)
             
             # SECCIÓN EJERCICIOS (Refactorizada con Widget)
-            if os.path.isdir(full_p) and f.lower().startswith("ejercicio"):
+            if os.path.isdir(full_p) and f.lower().startswith(EXERCISE_PREFIXES):
                 
                 ex_widget = ExerciseWidget(
                     parent=self.exercises_container,
@@ -1843,8 +1427,8 @@ class MainWindow(QMainWindow):
                 
                 # CONECTAMOS las señales a nuestros métodos locales.
                 # Usamos lambda para pasar los argumentos necesarios (ruta fuente, ruta padre)
-                ex_widget.on_open_ide_click = lambda p, parent=folder: self._open_in_ide_enhanced(p, parent)
-                ex_widget.on_copy_click = lambda p, parent=folder: self._copy_exercises_to_work_dir(p, parent)
+                ex_widget.on_open_ide_click = lambda p, parent=folder: self.exercise_actions.open_exercises(p, parent, self.course_path)
+                ex_widget.on_copy_click = lambda p, parent=folder: self.exercise_actions.copy_to_work_dir(p, parent, self.course_path)
                 
                 self.ex_layout.addWidget(ex_widget)
                 
@@ -1856,54 +1440,46 @@ class MainWindow(QMainWindow):
                      btn.clicked.connect(lambda ch, p=full_p: QDesktopServices.openUrl(QUrl.fromLocalFile(p)))
                      self.files_layout.addWidget(btn)
 
-    # Abre el IDE usando el FileManager.
-
-    def _open_in_ide(self, path):
-        ide_config = self.data_manager.get_ide_path()
-        
-        if FileManager.open_in_ide(path, ide_config):
-            return
-            
-        QMessageBox.warning(self, "IDE no encontrado", 
-                            "No se pudo abrir un editor de código.\nConfigura la ruta en 'Opciones'.")
-
-    #   Lógica para F8: Busca automáticamente la primera carpeta compatible (Ejercicio, Ejercicios, etc.) y lo abre en el IDE.
+    # F8: abre en el IDE la carpeta de ejercicios del capítulo actual (si existe).
 
     def _open_current_exercise_shortcut(self):
         if not self.current_media_info:
             return
-
-        # 1. Obtener directorio del capítulo actual.
-        current_dir = (self.current_media_info.get("parent_dir") or 
-                       self.current_media_info.get("chapter_dir"))
-        
-        if not current_dir or not os.path.exists(current_dir):
+        chapter_dir = self.current_media_info.get("parent_dir") or self.current_media_info.get("chapter_dir")
+        if not chapter_dir or not os.path.isdir(chapter_dir):
             return
 
-        # 2. Buscar carpeta de ejercicio.
-        target_path = None
-        
-        # Lista de prefijos válidos (puedes agregar "source", "codigo", "practica", etc.).
-        valid_prefixes = ("ejercicio", "ejercicios") 
-        
+        exercises = find_exercise_folder(chapter_dir)
+        if exercises:
+            self.exercise_actions.open_exercises(exercises, chapter_dir, self.course_path)
+        else:
+            log.info("F8: no hay carpeta de ejercicios en %s", chapter_dir)
+
+    # F2 / doble clic en la imagen: muestra el info.txt de la raíz del curso (sin distinguir mayúsculas).
+
+    def show_course_info(self):
+        if not self.course_path:
+            return
+
+        info_path = None
         try:
-            for entry in sorted(os.listdir(current_dir)):
-                full_path = os.path.join(current_dir, entry)
-                
-                # Verificamos si es carpeta Y si empieza por alguno de los prefijos.
-                if os.path.isdir(full_path) and entry.lower().startswith(valid_prefixes):
-                    target_path = full_path
+            for f in os.listdir(self.course_path):
+                if f.lower() == "info.txt":
+                    info_path = os.path.join(self.course_path, f)
                     break
         except OSError:
             pass
 
-        # 3. Abrir o Notificar.
-        if target_path:
-            # Pasamos target_path (la carpeta 'Ejercicios') y current_dir (la carpeta del Capítulo).
-            self._open_in_ide_enhanced(target_path, current_dir)
+        if info_path:
+            try:
+                with open(info_path, "r", encoding="utf-8") as f:
+                    content = f.read()
+            except (OSError, UnicodeDecodeError):
+                content = "Error al leer el archivo info.txt"
         else:
-            # Feedback en consola (no invasivo).
-            print(f"F8: No se encontraron carpetas {valid_prefixes} en: {current_dir}")
+            content = "No se encontró el archivo info.txt en la raíz del curso."
+
+        show_course_info_dialog(self, content, self.dark_mode)
 
     # Abre un directorio de grabaciones/audios: el usuario lo eligió explícitamente, así que se fuerza el modo audio.
 
@@ -1912,342 +1488,6 @@ class MainWindow(QMainWindow):
         path = QFileDialog.getExistingDirectory(self, "Seleccionar Directorio de Audios", last_dir)
         if path:
             self._open_course(path, force_audio=True)
-
-    # Convierte nombres de archivo tipo "01-01-2024" a "1 de Enero del 2024". Convierte nombres de archivo/carpeta con formato de fecha. Ejemplo: '01 - 23-01-2025' -> '01 - 23 de Enero del 2025'
-
-    def _format_date_name(self, filename: str) -> str:
-        import re
-        name_no_ext = os.path.splitext(filename)[0]
-        
-        # Intento 1: Con índice "XX - DD-MM-AAAA".
-        match_index = re.match(r'^\s*(\d+)\s*-\s*(\d{2})-(\d{2})-(\d{4})\s*$', name_no_ext)
-        
-        # Intento 2: Sin índice "DD-MM-AAAA".
-        match_simple = re.match(r'^\s*(\d{2})-(\d{2})-(\d{4})\s*$', name_no_ext)
-        
-        day, month, year = None, None, None
-        prefix = ""
-        
-        if match_index:
-            prefix = f"{match_index.group(1)} - "
-            day = int(match_index.group(2))
-            month = int(match_index.group(3))
-            year = int(match_index.group(4))
-        elif match_simple:
-            day = int(match_simple.group(1))
-            month = int(match_simple.group(2))
-            year = int(match_simple.group(3))
-        else:
-            return name_no_ext # No coincide, devolver nombre original
-
-        meses = {
-            1: "Enero", 2: "Febrero", 3: "Marzo", 4: "Abril",
-            5: "Mayo", 6: "Junio", 7: "Julio", 8: "Agosto",
-            9: "Septiembre", 10: "Octubre", 11: "Noviembre", 12: "Diciembre"
-        }
-        mes_nombre = meses.get(month, str(month))
-        
-        return f"{prefix}{day:02d} de {mes_nombre} del {year}"
-    
-    #   Formatea nombres con fecha (DD-MM-AAAA). Si no es fecha, devuelve el original. Maneja 'include_index' para evitar errores de argumentos.
-    
-    def _format_date_name_v14(self, raw_name: str, include_index: bool = True) -> str:
-        import re
-        name_no_ext = os.path.splitext(raw_name)[0]
-        
-        # Regex: Detecta "04 - 12-12-2024" o "12-12-2024"
-        match = re.match(r'^\s*(\d+\s*-\s*)?(\d{2})-(\d{2})-(\d{4})\s*$', name_no_ext)
-        
-        if not match:
-            return name_no_ext
-
-        prefix = match.group(1) or ""
-        day = int(match.group(2))
-        month = int(match.group(3))
-        year = int(match.group(4))
-
-        meses = {
-            1: "Enero", 2: "Febrero", 3: "Marzo", 4: "Abril",
-            5: "Mayo", 6: "Junio", 7: "Julio", 8: "Agosto",
-            9: "Septiembre", 10: "Octubre", 11: "Noviembre", 12: "Diciembre"
-        }
-        mes_nombre = meses.get(month, str(month))
-        
-        date_str = f"{day:02d} de {mes_nombre} del {year}"
-        
-        if include_index and prefix:
-            return f"{prefix}{date_str}"
-        
-        return date_str
-    
-    # Lógica especial para cursos de solo audio. Aplana carpetas si contienen un único archivo de audio con el mismo nombre.
-
-    def _build_audio_tree(self, root_path):
-        # Delegamos TODO al manager
-        self.tree_manager.set_course_path(root_path)
-        self.tree_manager.build_audio_tree(root_path)
-
-    # Helper para agregar el nodo de audio con metadata y estilo.
-
-    def _add_audio_node(self, parent_item, folder_path, filename, chapter_title_display):
-        base_name, _ = os.path.splitext(filename)
-        
-        # Formatear nombre del archivo (Ej: "01 - Audio.m4a").
-        display_text = self._format_date_name_v14(base_name, include_index=True)
-        
-        audio_item = QTreeWidgetItem(parent_item)
-        audio_item.setText(0, display_text)
-        
-        # Metadata.
-        audio_info = {
-            "type": "audio",
-            "chapter_title": chapter_title_display,
-            "chapter_dir": folder_path,
-            "audio_title": base_name,
-            "audio_path": os.path.join(folder_path, filename),
-            "parent_dir": folder_path
-        }
-        audio_item.setData(0, Qt.ItemDataRole.UserRole, audio_info)
-        
-        # Verificar si está completado (Color verde).
-        rel_path = os.path.relpath(audio_info["audio_path"], self.course_path)
-        is_done = self.data_manager.is_video_completed(self.course_path, rel_path)
-        
-        if hasattr(self, '_update_item_color'):
-            self._update_item_color(audio_item)
-        else:
-            color = QColor("#00AA00") if is_done else (QColor("white") if self.dark_mode else QColor("black"))
-            audio_item.setForeground(0, color)
-    
-    # Actualiza la etiqueta de velocidad cuando el reproductor notifica un cambio.
-    
-    def _on_rate_changed(self, rate):
-        from app.utils.helpers import format_playback_rate
-        # Si no tienes el helper importado, usa simplemente: f"x{rate:.1f}"
-        self.lbl_speed.setText(format_playback_rate(rate))
-
-    # Muestra mensaje informativo con botón 'Aceptar' CENTRADO usando QDialog.
-
-    def _show_custom_info(self, title, text):
-        dlg = QDialog(self)
-        dlg.setWindowTitle(title)
-        dlg.setWindowFlags(dlg.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
-        dlg.setMinimumWidth(300)
-        
-        layout = QVBoxLayout(dlg)
-        
-        # Contenido (Icono + Texto).
-        h_content = QHBoxLayout()
-        # Icono informativo standard.
-        icon_label = QLabel()
-        icon_label.setPixmap(self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxInformation).pixmap(40, 40))
-        icon_label.setAlignment(Qt.AlignmentFlag.AlignTop)
-        
-        text_label = QLabel(text)
-        text_label.setWordWrap(True)
-        text_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        
-        h_content.addWidget(icon_label)
-        h_content.addSpacing(15)
-        h_content.addWidget(text_label, 1)
-        layout.addLayout(h_content)
-        layout.addSpacing(15)
-        
-        # Botón Centrado.
-        h_btns = QHBoxLayout()
-        h_btns.addStretch()
-        btn_accept = QPushButton("Aceptar")
-        btn_accept.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_accept.clicked.connect(dlg.accept)
-        h_btns.addWidget(btn_accept)
-        h_btns.addStretch()
-        
-        layout.addLayout(h_btns)
-        
-        # Estilos.
-        if self.dark_mode:
-            dlg.setStyleSheet("""
-                QDialog { background-color: #353535; color: white; }
-                QLabel { color: white; }
-                QPushButton { background-color: #444; color: white; border: 1px solid #666; padding: 5px 15px; }
-            """)
-            
-        dlg.exec()
-
-    # Lee el archivo info.txt, convierte enlaces a HTML clicable y lo muestra en una ventana emergente.
-
-    def show_course_info(self):
-        if not self.course_path: return
-        
-        info_path = os.path.join(self.course_path, "info.txt")
-        content = ""
-        
-        # --- NUEVO: Búsqueda robusta de info.txt ---
-        try:
-            files = os.listdir(self.course_path)
-            for f in files:
-                if f.lower() == "info.txt":
-                    info_path = os.path.join(self.course_path, f)
-                    break
-        except OSError:
-            pass
-        
-        if os.path.exists(info_path):
-            try:
-                with open(info_path, "r", encoding="utf-8") as f:
-                    content = f.read()
-            except Exception:
-                content = "Error al leer el archivo info.txt"
-        else:
-            content = "No se encontró el archivo info.txt en la raíz del curso."
-
-        dlg = QDialog(self)
-        dlg.setWindowTitle("Información del Curso")
-        dlg.resize(500, 240) # El primer valor es el ancho inicial y el segundo la altura.
-        dlg.setWindowFlags(dlg.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
-        
-        layout = QVBoxLayout(dlg)
-        layout.setContentsMargins(15, 15, 15, 15)
-        
-        # --- CONFIGURACIÓN DEL NAVEGADOR ---
-        browser = QTextBrowser()
-        browser.setOpenExternalLinks(True) 
-        browser.setFrameShape(QFrame.Shape.NoFrame) 
-        
-        # 1. Escapar HTML y Detectar Enlaces
-        safe_content = html.escape(content)
-        url_pattern = re.compile(r'((?:https?://|www\.)[^\s]+)')
-        
-        def link_wrap(match):
-            url = match.group(1)
-            href = url
-            if url.startswith("www."):
-                href = "http://" + url
-            # Enlace simple sin estilos extra para no romper herencia
-            return f'<a href="{href}">{url}</a>'
-            
-        linked_content = url_pattern.sub(link_wrap, safe_content)
-        
-        # Convertir saltos de línea a <br>
-        html_content = linked_content.replace("\n", "<br>")
-        
-        # 2. Definir Colores según Tema
-        if self.dark_mode:
-            bg_color = "#353535"
-            text_color = "white"
-            link_color = "#66ccff" 
-            btn_bg = "#444"
-            btn_border = "#666"
-        else:
-            bg_color = "#f0f0f0"
-            text_color = "black"
-            link_color = "#0000ff"
-            btn_bg = "#e0e0e0"
-            btn_border = "#ccc"
-
-        # 3. HTML "NUCLEAR" (Estilos en línea y atributos clásicos)
-        # Usamos <div align="center"> que Qt respeta siempre.
-        final_html = f"""
-        <html>
-        <head>
-            <style type="text/css">
-                a {{ color: {link_color}; text-decoration: underline; }}
-            </style>
-        </head>
-        <body style="background-color:{bg_color};">
-            <div align="center" style="font-size: 14px; font-weight: bold; color: {text_color}; font-family: 'Segoe UI', sans-serif;">
-                {html_content}
-            </div>
-        </body>
-        </html>
-        """
-        
-        browser.setHtml(final_html)
-        
-        # Aseguramos el fondo desde el widget también por si acaso
-        browser.setStyleSheet(f"QTextBrowser {{ background-color: {bg_color}; border: none; }}")
-        
-        layout.addWidget(browser)
-        
-        # Botón Aceptar
-        btn_layout = QHBoxLayout()
-        btn_layout.addStretch()
-        btn_ok = QPushButton("Aceptar")
-        btn_ok.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_ok.setFixedWidth(100)
-        btn_ok.clicked.connect(dlg.accept)
-        btn_layout.addWidget(btn_ok)
-        btn_layout.addStretch()
-        
-        layout.addLayout(btn_layout)
-        
-        # Estilos del Diálogo y Botón
-        dlg.setStyleSheet(f"""
-            QDialog {{ background-color: {bg_color}; color: {text_color}; }}
-            QPushButton {{ 
-                background-color: {btn_bg}; 
-                color: {text_color}; 
-                border: 1px solid {btn_border}; 
-                padding: 6px; 
-                border-radius: 4px;
-                font-weight: bold;
-            }}
-            QPushButton:hover {{ background-color: #888; color: white; }}
-        """)
-        
-        dlg.exec()
-
-    # Muestra confirmación con botones CENTRADOS.
-
-    def _show_custom_confirmation(self, title, text):
-        dlg = QDialog(self)
-        dlg.setWindowTitle(title)
-        dlg.setWindowFlags(dlg.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
-        dlg.setMinimumWidth(350)
-        
-        layout = QVBoxLayout(dlg)
-        
-        h_content = QHBoxLayout()
-        icon_label = QLabel()
-        icon_label.setPixmap(self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxQuestion).pixmap(40, 40))
-        icon_label.setAlignment(Qt.AlignmentFlag.AlignTop)
-        
-        text_label = QLabel(text)
-        text_label.setWordWrap(True)
-        
-        h_content.addWidget(icon_label)
-        h_content.addSpacing(15)
-        h_content.addWidget(text_label, 1)
-        layout.addLayout(h_content)
-        layout.addSpacing(15)
-        
-        # Botones Centrados
-        h_btns = QHBoxLayout()
-        h_btns.addStretch() # Resorte
-        
-        btn_accept = QPushButton("Aceptar")
-        btn_accept.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_accept.clicked.connect(dlg.accept)
-        
-        btn_cancel = QPushButton("Cancelar")
-        btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_cancel.clicked.connect(dlg.reject)
-        
-        h_btns.addWidget(btn_accept)
-        h_btns.addSpacing(10)
-        h_btns.addWidget(btn_cancel)
-        h_btns.addStretch() # Resorte
-        
-        layout.addLayout(h_btns)
-        
-        if self.dark_mode:
-            dlg.setStyleSheet("""
-                QDialog { background-color: #353535; color: white; }
-                QLabel { color: white; }
-                QPushButton { background-color: #444; color: white; border: 1px solid #666; padding: 5px 15px; }
-            """)
-            
-        return dlg.exec() == QDialog.DialogCode.Accepted
 
     # =======================================================================
     #   FUNCIÓN PARA ASEGURAR ESCRITURA EN CAMPOS "APUNTES" Y "DESCRIPCIÓN"
@@ -2373,160 +1613,3 @@ class MainWindow(QMainWindow):
 
         # Alt + E: Exportar Apuntes
         QShortcut(QKeySequence("Alt+E"), self).activated.connect(self.show_export_dialog)
-    
-    # =======================================================================
-    #   LÓGICA DE GESTIÓN DE EJERCICIOS (COPIAR Y ABRIR)
-    # =======================================================================
-
-    def _get_work_target_path(self, chapter_dir_path):
-        return FileManager.get_work_target_path(
-            self.data_manager.get_work_dir(),
-            self.course_path,
-            chapter_dir_path
-        )
-
-    # ===========================================================================================
-    # FUNCIÓN PARA COPIAR EL CONTENIDO DEL EJERCICIO AL DIRECTORIO DE TRABAJO
-    # ===========================================================================================
-
-    # Copia el CONTENIDO de la carpeta de ejercicios al destino estructurado. Incluye lógica de seguridad (Backup) si el destino ya existe.
-
-    def _copy_exercises_to_work_dir(self, source_path, chapter_dir_path):
-        # 1. Calcular ruta usando el FileManager.
-        target_path = self._get_work_target_path(chapter_dir_path)
-        
-        if not target_path:
-            QMessageBox.warning(self, "Configuración Faltante", 
-                "No has definido un 'Directorio de Trabajo' válido en Opciones.\n"
-                "Por favor configúralo antes de copiar.")
-            return
-
-        # 2. VERIFICACIÓN DE EXISTENCIA (Restaurada).        
-        if FileManager.target_exists_and_not_empty(target_path):
-            
-            msg = QMessageBox(self)
-            msg.setWindowTitle("Archivos existentes detectados")
-            msg.setIcon(QMessageBox.Icon.Warning)
-            msg.setText(f"Ya existen archivos en el directorio destino:\n\n{target_path}")
-            msg.setInformativeText(
-                "¿Qué desea hacer?\n\n"
-                "• Sobrescribir (Crear Backup): Mueve tus archivos actuales a una carpeta de respaldo y copia los nuevos.\n"
-                "• Cancelar: No hace nada."
-            )
-            
-            # Forzar el Ancho.
-            layout = msg.layout()
-            spacer = QSpacerItem(600, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
-            layout.addItem(spacer, layout.rowCount(), 0, 1, layout.columnCount())
-            
-            # Botones personalizados.
-            btn_backup = msg.addButton("Sobrescribir (Con Backup)", QMessageBox.ButtonRole.AcceptRole)
-            btn_cancel = msg.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
-            
-            if self.dark_mode:
-                msg.setStyleSheet("background-color: #353535; color: white;")
-                
-            msg.exec()
-            
-            if msg.clickedButton() == btn_cancel:
-                return
-                
-            # 3. LÓGICA DE BACKUP (Delegada al FileManager pero llamada aquí).
-            try:
-                backup_name = FileManager.create_backup(target_path)
-                # print(f"Backup creado: {backup_name}") # Opcional
-                
-            except OSError as e:
-                QMessageBox.critical(self, "Error de Backup", 
-                    f"No se pudo crear el respaldo de los archivos existentes.\n"
-                    f"La operación se ha cancelado para proteger tus datos.\n\nError: {e}")
-                return
-
-        # 4. PROCESO DE COPIA (Usando FileManager).
-        try:
-            FileManager.copy_directory_content(source_path, target_path)
-            
-            final_msg = "Ejercicios copiados correctamente."
-            if 'backup_name' in locals():
-                final_msg += f"\n\n(Tus archivos anteriores se guardaron en la carpeta: '{backup_name}')"
-                
-            self._show_custom_info("Éxito", final_msg)
-            
-        except Exception as e:
-            QMessageBox.critical(self, "Error de Copia", f"No se pudo copiar: {str(e)}")
-
-    # =================================================
-    # ABRIR EN IDE (_OPEN_IN_IDE_ENHANCED)
-    # =================================================
-
-    # Pregunta al usuario si quiere abrir la carpeta original o la de trabajo.
-
-    def _open_in_ide_enhanced(self, original_exercises_path, chapter_dir_path):
-        # 1. Crear el Diálogo Personalizado.
-        dlg = QDialog(self)
-        dlg.setWindowTitle("¿Qué directorio abrir?")
-        dlg.setWindowFlags(dlg.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
-        dlg.setMinimumWidth(450)
-
-        layout = QVBoxLayout(dlg)
-        layout.addWidget(QLabel("<b>Seleccione dónde quiere abrir los ejercicios del capítulo:</b>"))
-        layout.addSpacing(10)
-        
-        # Radio Buttons.
-        rb_work = QRadioButton("Abrir en el directorio de trabajo definido.")
-        rb_work.setChecked(True)
-
-        rb_original = QRadioButton("Abrir en el directorio original del curso.")
-
-        layout.addWidget(rb_work)
-        layout.addWidget(rb_original)
-        layout.addSpacing(15)
-        
-        # Botones Aceptar / Cancelar.
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        btns.accepted.connect(dlg.accept)
-        btns.rejected.connect(dlg.reject)
-        layout.addWidget(btns)
-        
-        # Estilos (si es Dark Mode).
-        if self.dark_mode:
-            dlg.setStyleSheet("QDialog { background-color: #353535; color: white; } QRadioButton { color: white; }")
-            
-        # 2. Ejecutar Diálogo.
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            if rb_original.isChecked():
-                self._open_in_ide(original_exercises_path)
-            else:
-                # Lógica Directorio de Trabajo.
-                target_path = self._get_work_target_path(chapter_dir_path)
-                
-                # A. Validar si existe el path configurado.
-                if not target_path: # Significa que no hay WorkDir configurado.
-                     QMessageBox.warning(self, "Aviso", "No has configurado un Directorio de Trabajo en Opciones.")
-                     return
-
-                # B. Validar si los archivos existen FÍSICAMENTE. Asumimos que si existe la carpeta del capítulo, ya se copió algo.
-                if os.path.exists(target_path) and os.listdir(target_path):
-                    self._open_in_ide(target_path)
-                else:
-                    # C. No existen: Preguntar si copiar.
-                    msg_box = QMessageBox(self)
-                    msg_box.setWindowTitle("Archivos no encontrados")
-                    msg_box.setText("No ha copiado los ejercicios a su directorio de trabajo.")
-                    msg_box.setInformativeText("¿Desea copiarlos ahora mismo?")
-                    msg_box.setIcon(QMessageBox.Icon.Question)
-                    
-                    btn_yes = msg_box.addButton("Copiar", QMessageBox.ButtonRole.AcceptRole)
-                    msg_box.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
-                    
-                    if self.dark_mode:
-                        msg_box.setStyleSheet("background-color: #353535; color: white;")
-                        
-                    msg_box.exec()
-                    
-                    if msg_box.clickedButton() == btn_yes:
-                        # Copiar.
-                        self._copy_exercises_to_work_dir(original_exercises_path, chapter_dir_path)
-                        # Intentar abrir de nuevo si se copió.
-                        if os.path.exists(target_path):
-                            self._open_in_ide(target_path)

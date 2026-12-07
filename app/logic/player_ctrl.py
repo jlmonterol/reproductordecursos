@@ -12,11 +12,14 @@ avisar a la interfaz cómo avanza el video.
 # =================================================
 
 import sys
+import logging
 import vlc
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QWidget
 
 from app.config import DEFAULT_VOLUME
+
+log = logging.getLogger(__name__)
 
 
 # ============================================================
@@ -111,7 +114,7 @@ class PlayerController(QObject):
             return
         
         if self._player.play() == -1:
-            print("Error al iniciar reproducción VLC")
+            log.error("Error al iniciar la reproducción en VLC")
             return
             
         self._player.audio_set_volume(self._volume)
@@ -182,7 +185,7 @@ class PlayerController(QObject):
             self._fx_player.set_media(self._instance.media_new(file_path))
             self._fx_player.play()
         except Exception as e:
-            print(f"No se pudo reproducir el efecto de sonido: {e}")
+            log.warning("No se pudo reproducir el efecto de sonido: %s", e)
 
     # Cambia la velocidad de reproducción (ej: 1.5x, 2.0x).
     def set_rate(self, rate: float):

@@ -135,7 +135,6 @@ class OptionsDialog(QDialog):
         btn_close.clicked.connect(self.accept)
         layout.addWidget(btn_close, alignment=Qt.AlignmentFlag.AlignCenter)
 
-        self.apply_styles()
     
     # =================================================
     # AUXILIAR BOTÓN PELIGRO (ADD_DANGER_BUTTON)
@@ -146,20 +145,7 @@ class OptionsDialog(QDialog):
         btn.clicked.connect(slot)
         layout.addWidget(btn)
         return btn
-    
-    # =================================================
-    # APLICAR ESTILOS (APPLY_STYLES)
-    # =================================================
 
-    def apply_styles(self):
-        if self.dark_mode:
-            self.setStyleSheet("""
-                QDialog { background-color: #353535; color: white; }
-                QLabel { color: white; }
-                QPushButton { background-color: #444; color: white; border: 1px solid #666; padding: 5px; }
-                QPushButton:hover { background-color: #555; }
-            """)
-    
     # =================================================
     # SELECCIÓN DE IDE (SELECT_IDE_PATH)
     # =================================================
@@ -200,10 +186,7 @@ class OptionsDialog(QDialog):
         # Botones traducidos
         btn_yes = msg.addButton("Sí, eliminar", QMessageBox.ButtonRole.YesRole)
         msg.addButton("Cancelar", QMessageBox.ButtonRole.NoRole)
-        
-        if self.dark_mode:
-            msg.setStyleSheet("background-color: #353535; color: white; QPushButton { background-color: #444; color: white; }")
-            
+
         msg.exec()
         return msg.clickedButton() == btn_yes
 

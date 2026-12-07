@@ -94,7 +94,6 @@ class PomodoroDialog(QDialog):
         btn_layout.addWidget(self.btn_cancel)
         
         layout.addLayout(btn_layout)
-        self.apply_styles()
 
     # =================================================
     # AUXILIAR CREAR FILA (_CREATE_ROW)
@@ -139,17 +138,3 @@ class PomodoroDialog(QDialog):
     def on_stop(self):
         self.stop_requested = True
         self.reject()
-
-    # =================================================
-    # APLICAR ESTILOS (APPLY_STYLES)
-    # =================================================
-
-    def apply_styles(self):
-        if self.dark_mode:
-            self.setStyleSheet("""
-                QDialog { background-color: #353535; color: white; }
-                QLabel, QCheckBox { color: white; }
-                QSpinBox { background-color: #555; color: white; border: 1px solid #777; padding: 2px; }
-                QPushButton { background-color: #444; color: white; border: 1px solid #666; padding: 5px; }
-                QPushButton:hover { background-color: #555; }
-            """)

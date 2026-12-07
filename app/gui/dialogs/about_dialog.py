@@ -9,7 +9,8 @@ Función: Ventana que muestra la información de "Acerca de" (mensaje, versión 
 
 from PyQt6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton
 from PyQt6.QtCore import Qt
-from app.config import APP_VERSION, AUTHOR, PUBLISH_DATE, REPO_GITHUB
+from app.config import APP_VERSION, PUBLISH_DATE, REPO_GITHUB
+from app.gui.styles import link_color
 
 # =================================================
 # CLASE ABOUTDIALOG (VENTANA ACERCA DE)
@@ -65,14 +66,14 @@ class AboutDialog(QDialog):
         layout.addWidget(lbl_body)
         layout.addSpacing(10)
 
-        # Definimos el color del enlace según el modo (oscuro o claro) para que resalte
-        link_color = "#4da6ff" if self.dark_mode else "#0000ff"
+        # Color del enlace según el tema (oscuro o claro) para que resalte
+        color = link_color(self.dark_mode)
 
         # Usamos HTML para formatear. 
         sig_text = (
             f"Versión {APP_VERSION}<br><br>"
             f"{PUBLISH_DATE}<br><br>"
-            f"<a href='{REPO_GITHUB}' style='color: {link_color}; text-decoration: none;'>{REPO_GITHUB}</a>"
+            f"<a href='{REPO_GITHUB}' style='color: {color}; text-decoration: none;'>{REPO_GITHUB}</a>"
         )
 
         lbl_sig = QLabel(sig_text)
@@ -81,7 +82,7 @@ class AboutDialog(QDialog):
         # Esta peermite que al dar clic se abra el navegador web.
         lbl_sig.setOpenExternalLinks(True) 
 
-        lbl_sig.setStyleSheet("font-weight: bold;" if not self.dark_mode else "font-weight: bold;")
+        lbl_sig.setStyleSheet("font-weight: bold;")
         layout.addWidget(lbl_sig)
         layout.addSpacing(20)
 
@@ -97,19 +98,3 @@ class AboutDialog(QDialog):
         
         layout.addLayout(btn_layout)
         
-        self.apply_styles()
-
-    # =================================================
-    # APLICAR ESTILOS (APPLY_STYLES)
-    # =================================================
-    
-    # Aplica colores oscuros si el modo Dark está activado.
-
-    def apply_styles(self):
-        if self.dark_mode:
-            self.setStyleSheet("""
-                QDialog { background-color: #353535; color: white; }
-                QLabel { color: white; }
-                QPushButton { background-color: #444; color: white; border: 1px solid #666; padding: 5px 15px; }
-                QPushButton:hover { background-color: #555; }
-            """)
