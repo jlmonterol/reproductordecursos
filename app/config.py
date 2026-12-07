@@ -45,4 +45,5 @@ POMODORO_DEFAULT_MINUTES = 25
 # Nombres de carpetas y archivos para guardar la configuración del usuario en AppData.
 
 DATA_FOLDER_NAME = "JLMLSoft"
-DATA_FILE_NAME = "user_data.data"
+DATA_FILE_NAME = "user_data.data"   # JSON de versiones anteriores (se migra automáticamente)
+DB_FILE_NAME = "user_data.db"       # Base de datos SQLite actual

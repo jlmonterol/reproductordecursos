@@ -1,9 +1,13 @@
 """
 Función: El "cerebro" de la memoria. Gestiona el guardado y carga de datos.
 
-Crea y lee un archivo JSON (user_data.data) en la carpeta del usuario.
-Guarda qué videos has visto, tus apuntes, la configuración del tema
-(oscuro/claro), historiales de exámenes y rutas preferidas.
+Guarda en una base de datos SQLite (user_data.db, en la carpeta del usuario) qué
+vídeos has visto, tus apuntes, la configuración (tema, rutas, volumen...), los
+historiales de exámenes, la biblioteca de cursos, la configuración propia de cada
+curso y el tiempo de estudio (para el calendario).
+
+Si existe el archivo JSON de versiones anteriores (user_data.data) y todavía no hay
+base de datos, se migra automáticamente y el JSON se conserva renombrado como copia.
 
 """
 
@@ -15,355 +19,526 @@ import os
 import json
 import logging
 import datetime
+import sqlite3
 
-from typing import Dict, List, Any, Optional
-from app.config import DATA_FILE_NAME, DEFAULT_THEME
+from typing import Dict, List, Any, Optional, Set
+from app.config import DATA_FILE_NAME, DB_FILE_NAME, DEFAULT_THEME
 from app.utils.paths import get_app_data_dir
 
 log = logging.getLogger(__name__)
+
+# Versión del esquema. Si en el futuro cambia la estructura, _migrate_schema() la actualiza.
+SCHEMA_VERSION = 1
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL                      -- valor en JSON
+);
+
+CREATE TABLE IF NOT EXISTS courses (
+    id             INTEGER PRIMARY KEY,
+    path           TEXT NOT NULL UNIQUE,     -- ruta absoluta (clave del curso)
+    name           TEXT NOT NULL DEFAULT '',
+    is_audio       INTEGER NOT NULL DEFAULT 0,
+    in_library     INTEGER NOT NULL DEFAULT 0,  -- 1 = aparece en la biblioteca
+    total_media    INTEGER NOT NULL DEFAULT 0,  -- nº de vídeos/audios (para el % de progreso)
+    structure      TEXT NOT NULL DEFAULT '{}',  -- capítulos y nº de medios (JSON)
+    config         TEXT NOT NULL DEFAULT '{}',  -- configuración propia del curso (JSON)
+    added_at       TEXT,
+    last_opened_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS completed (
+    course_id    INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    rel_path     TEXT NOT NULL,
+    completed_at TEXT,
+    PRIMARY KEY (course_id, rel_path)
+);
+
+CREATE TABLE IF NOT EXISTS notes (
+    course_id  INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    rel_path   TEXT NOT NULL,
+    content    TEXT NOT NULL,
+    updated_at TEXT,
+    PRIMARY KEY (course_id, rel_path)
+);
+
+CREATE TABLE IF NOT EXISTS test_attempts (
+    id        INTEGER PRIMARY KEY,
+    course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    test_key  TEXT NOT NULL,
+    data      TEXT NOT NULL                  -- intento completo en JSON (fecha, puntaje, máx, %)
+);
+CREATE INDEX IF NOT EXISTS idx_attempts ON test_attempts(course_id, test_key);
+
+-- Segundos de reproducción por día y medio (base del calendario de estudio).
+CREATE TABLE IF NOT EXISTS study_log (
+    day       TEXT NOT NULL,                 -- AAAA-MM-DD
+    course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    rel_path  TEXT NOT NULL,
+    seconds   REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, course_id, rel_path)
+);
+"""
+
+
+def _now() -> str:
+    return datetime.datetime.now().isoformat(timespec="seconds")
 
 
 # =================================================
 # CLASE DATAMANAGER (GESTIÓN DE DATOS)
 # =================================================
 
-# Se encarga de manejar la persistencia de datos (progreso, notas, configuración) guardando y leyendo la información en un archivo JSON local (user_data.data).
+# Se encarga de la persistencia (progreso, notas, configuración...). Cada operación de escritura es una transacción: si la app se cierra a mitad, la base de datos queda en el estado anterior.
 
 class DataManager:
-# Busca el archivo de datos en la carpeta AppData del usuario. Si no existe, crea uno nuevo.
 
     # =================================================
     # CONSTRUCTOR DE LA CLASE
     # =================================================
-    
-    # Inicializa las rutas donde se guardará el archivo de datos (AppData) y carga los datos existentes al instanciar la clase.
-    
-    def __init__(self):
-        # %UserProfile%\AppData\Local\JLMLSoft\user_data.data
-        self.app_data_dir = get_app_data_dir()
-        self.data_file_path = os.path.join(self.app_data_dir, DATA_FILE_NAME)
-        
-        self.data: Dict[str, Any] = {}
+
+    # Abre (o crea) la base de datos. 'app_data_dir' permite usar otra carpeta (pruebas).
+
+    def __init__(self, app_data_dir: Optional[str] = None):
+        # %LOCALAPPDATA%\JLMLSoft\user_data.db
+        self.app_data_dir = app_data_dir or get_app_data_dir()
+        self.db_path = os.path.join(self.app_data_dir, DB_FILE_NAME)
+        self.legacy_file_path = os.path.join(self.app_data_dir, DATA_FILE_NAME)
+
         # Ruta de la copia del archivo dañado (si se detectó corrupción al cargar). La UI la usa para avisar al usuario.
         self.recovered_backup_path: Optional[str] = None
-        self._load_data()
-    
-    # =================================================
-    # FUNCIÓN CARGAR DATOS (_LOAD_DATA)
-    # =================================================
-    
-    # Lee el archivo JSON del disco. Si no existe o está corrupto, inicializa una estructura de diccionario vacía con valores por defecto.
+        # Ruta del JSON antiguo ya migrado (informativo).
+        self.migrated_from: Optional[str] = None
 
-    def _load_data(self) -> None:
-        """Carga los datos del archivo JSON o inicializa la estructura base."""
-        if not os.path.exists(self.app_data_dir):
-            try:
-                os.makedirs(self.app_data_dir)
-            except OSError:
-                pass 
+        os.makedirs(self.app_data_dir, exist_ok=True)
+        is_new = not os.path.exists(self.db_path)
+        self.conn = self._open_database()
 
-        if os.path.exists(self.data_file_path):
-            try:
-                with open(self.data_file_path, 'r', encoding='utf-8') as f:
-                    self.data = json.load(f)
-                if not isinstance(self.data, dict):
-                    raise ValueError("La raíz del archivo de datos no es un objeto JSON.")
-            except (json.JSONDecodeError, ValueError, UnicodeDecodeError, OSError) as e:
-                # El archivo está dañado: se aparta una copia antes de que el próximo guardado lo sobrescriba, para que el usuario pueda recuperar su progreso.
-                self.recovered_backup_path = self._backup_corrupted_file()
-                log.warning("Archivo de datos dañado (%s). Copia guardada en: %s", e, self.recovered_backup_path)
-                self.data = {}
-        else:
-            self.data = {}
-
-    # Asegurar estructura base
-        if "config" not in self.data:
-            self.data["config"] = {"theme": DEFAULT_THEME, "ide_path": ""}
-        if "courses" not in self.data:
-            self.data["courses"] = {}
+        if is_new and os.path.exists(self.legacy_file_path):
+            self._migrate_from_json()
 
     # =================================================
-    # FUNCIÓN GUARDAR DATOS (SAVE_DATA)
+    # APERTURA DE LA BASE DE DATOS
     # =================================================
-    
-    # Escribe el estado actual del diccionario 'self.data' en el archivo físico JSON.
-    # Se debe llamar cada vez que se modifica algún dato importante.
 
-    # La escritura es atómica: primero se escribe un archivo temporal y luego se reemplaza el original con os.replace. Si la app se cierra a mitad del guardado, el archivo anterior queda intacto.
+    # Si el archivo está dañado se aparta una copia y se empieza con una base vacía.
 
-    def save_data(self) -> None:
-        """Escribe el estado actual en el disco de forma atómica."""
-        tmp_path = self.data_file_path + ".tmp"
+    def _open_database(self) -> sqlite3.Connection:
         try:
-            with open(tmp_path, 'w', encoding='utf-8') as f:
-                json.dump(self.data, f, ensure_ascii=False, indent=4)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp_path, self.data_file_path)
-        except OSError as e:
-            log.error("Error crítico guardando datos: %s", e)
+            return self._connect()
+        except sqlite3.DatabaseError as e:
+            self.recovered_backup_path = self._backup_corrupted_file(self.db_path)
+            log.warning("Base de datos dañada (%s). Copia guardada en: %s", e, self.recovered_backup_path)
+            return self._connect()
+
+    # Abre la conexión, comprueba que el archivo es una base de datos válida y crea las tablas que falten.
+    # Si algo falla se cierra la conexión (en Windows, un archivo abierto no se puede renombrar).
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.row_factory = sqlite3.Row
+            check = conn.execute("PRAGMA quick_check").fetchone()
+            if check and check[0] != "ok":
+                raise sqlite3.DatabaseError(f"quick_check: {check[0]}")
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("PRAGMA journal_mode = WAL")
+            with conn:
+                conn.executescript(_SCHEMA)
+                conn.execute("PRAGMA user_version = %d" % SCHEMA_VERSION)
+            return conn
+        except sqlite3.DatabaseError:
+            conn.close()
+            raise
+
+    def close(self) -> None:
+        try:
+            self.conn.close()
+        except sqlite3.Error:
+            pass
 
     # =================================================
     # COPIA DE ARCHIVO DAÑADO (_BACKUP_CORRUPTED_FILE)
     # =================================================
 
-    # Renombra el archivo de datos ilegible a 'user_data.corrupto_AAAAMMDD_HHMMSS.data' y devuelve la nueva ruta (o None si no se pudo).
+    # Renombra el archivo ilegible a 'nombre.corrupto_AAAAMMDD_HHMMSS.ext' y devuelve la nueva ruta (o None si no se pudo).
 
-    def _backup_corrupted_file(self) -> Optional[str]:
+    @staticmethod
+    def _backup_corrupted_file(path: str) -> Optional[str]:
         timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        base, ext = os.path.splitext(self.data_file_path)
+        base, ext = os.path.splitext(path)
         backup_path = f"{base}.corrupto_{timestamp}{ext}"
         try:
-            os.replace(self.data_file_path, backup_path)
+            os.replace(path, backup_path)
+            for suffix in ("-wal", "-shm"):  # archivos auxiliares de SQLite
+                if os.path.exists(path + suffix):
+                    os.remove(path + suffix)
             return backup_path
         except OSError:
             return None
 
     # =================================================
-    # GESTIÓN DEL TEMA (GET/SET THEME)
+    # MIGRACIÓN DESDE EL JSON ANTIGUO (USER_DATA.DATA)
     # =================================================
-    
-    # Recupera o actualiza la preferencia visual (Oscuro/Claro).
+
+    # Copia configuración, vistos, apuntes y tests a SQLite. El JSON se renombra a 'user_data.migrado.data' (no se borra).
+
+    def _migrate_from_json(self) -> None:
+        try:
+            with open(self.legacy_file_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                raise ValueError("La raíz del archivo de datos no es un objeto JSON.")
+        except (json.JSONDecodeError, ValueError, UnicodeDecodeError, OSError) as e:
+            self.recovered_backup_path = self._backup_corrupted_file(self.legacy_file_path)
+            log.warning("Archivo de datos antiguo dañado (%s). Copia guardada en: %s", e, self.recovered_backup_path)
+            return
+
+        with self.conn:
+            config = dict(data.get("config", {}))
+            # Los estados de los paneles se guardaban anidados; ahora cada uno es un ajuste.
+            for name, state in (config.pop("ui_states", None) or {}).items():
+                self._put_setting(f"ui_states/{name}", state)
+            for key, value in config.items():
+                self._put_setting(key, value)
+
+            for course_path, info in (data.get("courses") or {}).items():
+                if not isinstance(info, dict):
+                    continue
+                cid = self._course_id(course_path, create=True)
+                for rel in info.get("history", []):
+                    self.conn.execute("INSERT OR IGNORE INTO completed VALUES (?, ?, NULL)", (cid, rel))
+                for rel, content in (info.get("notes") or {}).items():
+                    if content:
+                        self.conn.execute("INSERT OR REPLACE INTO notes VALUES (?, ?, ?, NULL)", (cid, rel, content))
+                for test_key, attempts in (info.get("tests") or {}).items():
+                    for attempt in attempts or []:
+                        self.conn.execute("INSERT INTO test_attempts (course_id, test_key, data) VALUES (?, ?, ?)",
+                                          (cid, test_key, json.dumps(attempt, ensure_ascii=False)))
+
+        migrated = os.path.splitext(self.legacy_file_path)[0] + ".migrado.data"
+        try:
+            os.replace(self.legacy_file_path, migrated)
+            self.migrated_from = migrated
+        except OSError as e:
+            log.warning("No se pudo renombrar el archivo antiguo tras migrarlo: %s", e)
+        log.info("Datos migrados de %s a %s", self.legacy_file_path, self.db_path)
+
+    # =================================================
+    # CONFIGURACIÓN GENÉRICA (GET/SET SETTING)
+    # =================================================
+
+    # Cualquier par clave-valor (los valores se guardan como JSON).
+
+    def _put_setting(self, key: str, value: Any) -> None:
+        self.conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                          (key, json.dumps(value, ensure_ascii=False)))
+
+    def get_setting(self, key: str, default: Any = None) -> Any:
+        """Recupera un valor arbitrario de la configuración."""
+        row = self.conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        if row is None:
+            return default
+        try:
+            return json.loads(row["value"])
+        except (TypeError, ValueError):
+            return default
+
+    def set_setting(self, key: str, value: Any) -> None:
+        """Guarda un valor arbitrario en la configuración."""
+        with self.conn:
+            self._put_setting(key, value)
+
+    # =================================================
+    # ATAJOS DE CONFIGURACIÓN (TEMA, IDE, RUTAS, VENTANA)
+    # =================================================
 
     def get_theme(self) -> str:
-        return self.data["config"].get("theme", DEFAULT_THEME)
+        return self.get_setting("theme", DEFAULT_THEME)
 
     def set_theme(self, theme_mode: str) -> None:
-        self.data["config"]["theme"] = theme_mode
-        self.save_data()
+        self.set_setting("theme", theme_mode)
 
-    # =================================================
-    # GESTIÓN RUTA IDE (GET/SET IDE PATH)
-    # =================================================
-    
-    # Gestiona la ruta del ejecutable del editor de código (ej. VS Code) para abrir los ejercicios.
-
+    # Ruta del ejecutable del editor de código (ej. VS Code) para abrir los ejercicios.
     def get_ide_path(self) -> str:
-        return self.data["config"].get("ide_path", "")
+        return self.get_setting("ide_path", "")
 
     def set_ide_path(self, path: str) -> None:
-        self.data["config"]["ide_path"] = path
-        self.save_data()
-        
-    # =================================================
-    # GESTIÓN ÚLTIMO DIRECTORIO (LAST OPEN DIR)
-    # =================================================
-    
-    # Recuerda la última carpeta que el usuario abrió para que, al reiniciar la app, el diálogo de "Abrir" comience allí.
+        self.set_setting("ide_path", path)
 
+    # Última carpeta abierta (el diálogo "Abrir" comienza allí). Si ya no existe, la carpeta personal.
     def get_last_open_dir(self) -> str:
-        """Devuelve la última ruta abierta o el directorio home si no existe."""
-        path = self.data["config"].get("last_open_dir", "")
+        path = self.get_setting("last_open_dir", "")
         if path and os.path.exists(path):
             return path
         return os.path.expanduser("~")
 
     def set_last_open_dir(self, path: str) -> None:
-        """Guarda la ruta del directorio para futuras sesiones."""
-    # Guardamos el directorio padre si es un archivo, o el mismo si es carpeta.
         if os.path.isfile(path):
             path = os.path.dirname(path)
-        self.data["config"]["last_open_dir"] = path
-        self.save_data()
-        
-    # =================================================
-    # CONFIGURACIÓN GENÉRICA (GET/SET SETTING)
-    # =================================================
-    
-    # Métodos auxiliares para guardar cualquier par clave-valor en la configuración.
+        self.set_setting("last_open_dir", path)
 
-    def get_setting(self, key: str, default: Any = None) -> Any:
-        """Recupera un valor arbitrario de la configuración."""
-        return self.data["config"].get(key, default)
-
-    def set_setting(self, key: str, value: Any) -> None:
-        """Guarda un valor arbitrario en la configuración."""
-        self.data["config"][key] = value
-        self.save_data()
-
-    # =================================================
-    # GESTIÓN DIRECTORIO DE TRABAJO (WORK DIR)
-    # =================================================
-    
-    # Gestiona la carpeta donde el usuario quiere copiar y realizar sus ejercicios.
-    
+    # Carpeta donde el usuario copia y realiza sus ejercicios.
     def get_work_dir(self) -> str:
-        """Devuelve la ruta del directorio de trabajo del usuario."""
-        return self.data["config"].get("work_dir", "")
+        return self.get_setting("work_dir", "")
 
     def set_work_dir(self, path: str) -> None:
-        """Guarda la ruta del directorio de trabajo."""
-        self.data["config"]["work_dir"] = path
-        self.save_data()
+        self.set_setting("work_dir", path)
 
-    # =================================================
-    # PERSISTENCIA DE VENTANA (GEOMETRÍA)
-    # =================================================
-    
-    # Guarda y recupera el tamaño y posición de la ventana principal.
-    
+    # Tamaño y posición de la ventana principal.
     def set_window_geometry(self, geometry_hex: str) -> None:
-        self.data["config"]["window_geometry"] = geometry_hex
-        self.save_data()
+        self.set_setting("window_geometry", geometry_hex)
 
     def get_window_geometry(self) -> str:
-        return self.data["config"].get("window_geometry", "")
+        return self.get_setting("window_geometry", "")
 
-    # =================================================
-    # PERSISTENCIA DE PANELES (SPLITTERS)
-    # =================================================
-    
-    # Guarda y recupera la posición de las barras divisorias (paneles ajustables).
-    
+    # Posición de las barras divisorias (paneles ajustables).
     def set_splitter_state(self, splitter_name: str, state_hex: str) -> None:
-        if "ui_states" not in self.data["config"]:
-            self.data["config"]["ui_states"] = {}
-        self.data["config"]["ui_states"][splitter_name] = state_hex
-        self.save_data()
+        self.set_setting(f"ui_states/{splitter_name}", state_hex)
 
     def get_splitter_state(self, splitter_name: str) -> str:
-        if "ui_states" not in self.data["config"]:
-            return ""
-        return self.data["config"]["ui_states"].get(splitter_name, "")
+        return self.get_setting(f"ui_states/{splitter_name}", "")
 
     # =================================================
-    # LÓGICA DE CURSOS (MÉTODOS PRIVADOS)
+    # CURSOS (CLAVES Y BIBLIOTECA)
     # =================================================
-    
-    # Genera claves únicas para identificar cada curso y asegura que existan en la BD (.JSON).
 
-    def _get_course_key(self, course_path: str) -> str:
+    @staticmethod
+    def _get_course_key(course_path: str) -> str:
         return os.path.abspath(course_path)
 
-    def _ensure_course_exists(self, course_path: str) -> str:
+    # Devuelve el id del curso; con create=True lo da de alta si no existe.
+    def _course_id(self, course_path: str, create: bool = False) -> Optional[int]:
         key = self._get_course_key(course_path)
-        if key not in self.data["courses"]:
-            self.data["courses"][key] = {
-                "history": [], 
-                "notes": {},
-                "tests": {}
-            }
-        return key
+        row = self.conn.execute("SELECT id FROM courses WHERE path = ?", (key,)).fetchone()
+        if row:
+            return row["id"]
+        if not create:
+            return None
+        cur = self.conn.execute("INSERT INTO courses (path, name, added_at) VALUES (?, ?, ?)",
+                                (key, os.path.basename(os.path.normpath(key)), _now()))
+        return cur.lastrowid
+
+    # Registra (o actualiza) un curso en la biblioteca con su resumen de estructura.
+    # structure = {"chapters": [{"name": str, "media": int}, ...]}
+    def upsert_library_course(self, course_path: str, name: str, is_audio: bool,
+                              total_media: int, structure: Dict[str, Any]) -> None:
+        with self.conn:
+            cid = self._course_id(course_path, create=True)
+            self.conn.execute(
+                "UPDATE courses SET name = ?, is_audio = ?, in_library = 1, total_media = ?, structure = ? WHERE id = ?",
+                (name, int(is_audio), int(total_media), json.dumps(structure, ensure_ascii=False), cid))
+
+    # Actualiza solo el número de medios (al abrir un curso, por si cambió en disco).
+    def set_course_media_count(self, course_path: str, total_media: int) -> None:
+        with self.conn:
+            cid = self._course_id(course_path, create=True)
+            self.conn.execute("UPDATE courses SET total_media = ? WHERE id = ?", (int(total_media), cid))
+
+    def mark_course_opened(self, course_path: str) -> None:
+        with self.conn:
+            cid = self._course_id(course_path, create=True)
+            self.conn.execute("UPDATE courses SET last_opened_at = ?, in_library = 1 WHERE id = ?", (_now(), cid))
+
+    # Quita un curso de la biblioteca (conserva su progreso y apuntes por si se vuelve a añadir).
+    def remove_library_course(self, course_path: str) -> None:
+        with self.conn:
+            self.conn.execute("UPDATE courses SET in_library = 0 WHERE path = ?", (self._get_course_key(course_path),))
+
+    # Lista de cursos de la biblioteca con su progreso.
+    def get_library_courses(self) -> List[Dict[str, Any]]:
+        rows = self.conn.execute("""
+            SELECT c.*, (SELECT COUNT(*) FROM completed WHERE course_id = c.id) AS done
+            FROM courses c WHERE c.in_library = 1
+            ORDER BY c.name COLLATE NOCASE
+        """).fetchall()
+        courses = []
+        for r in rows:
+            try:
+                structure = json.loads(r["structure"] or "{}")
+            except ValueError:
+                structure = {}
+            courses.append({
+                "path": r["path"], "name": r["name"], "is_audio": bool(r["is_audio"]),
+                "total_media": r["total_media"], "done": r["done"], "structure": structure,
+                "last_opened_at": r["last_opened_at"], "exists": os.path.isdir(r["path"]),
+            })
+        return courses
+
+    # =================================================
+    # CONFIGURACIÓN PROPIA DE CADA CURSO
+    # =================================================
+
+    # Diccionario libre: aplicación externa, prefijos de carpetas de ejercicios/prácticas/recursos, etc.
+
+    def get_course_config(self, course_path: str) -> Dict[str, Any]:
+        row = self.conn.execute("SELECT config FROM courses WHERE path = ?",
+                                (self._get_course_key(course_path),)).fetchone()
+        if not row:
+            return {}
+        try:
+            value = json.loads(row["config"] or "{}")
+            return value if isinstance(value, dict) else {}
+        except ValueError:
+            return {}
+
+    def set_course_config(self, course_path: str, config: Dict[str, Any]) -> None:
+        with self.conn:
+            cid = self._course_id(course_path, create=True)
+            self.conn.execute("UPDATE courses SET config = ? WHERE id = ?",
+                              (json.dumps(config, ensure_ascii=False), cid))
 
     # =================================================
     # GESTIÓN DE VIDEO COMPLETADO
     # =================================================
-    
-    # Verifica o marca si un video específico ha sido visto (check verde).
-    
+
     def is_video_completed(self, course_path: str, rel_video_path: str) -> bool:
-        key = self._get_course_key(course_path)
-        if key not in self.data["courses"]:
+        cid = self._course_id(course_path)
+        if cid is None:
             return False
-        return rel_video_path in self.data["courses"][key]["history"]
+        return self.conn.execute("SELECT 1 FROM completed WHERE course_id = ? AND rel_path = ?",
+                                 (cid, rel_video_path)).fetchone() is not None
 
     def set_video_completed(self, course_path: str, rel_video_path: str, completed: bool) -> None:
-        key = self._ensure_course_exists(course_path)
-        history_list = self.data["courses"][key]["history"]
-        
-        if completed:
-            if rel_video_path not in history_list:
-                history_list.append(rel_video_path)
-        else:
-            if rel_video_path in history_list:
-                history_list.remove(rel_video_path)
-        self.save_data()
+        with self.conn:
+            cid = self._course_id(course_path, create=True)
+            if completed:
+                self.conn.execute("INSERT OR IGNORE INTO completed VALUES (?, ?, ?)", (cid, rel_video_path, _now()))
+            else:
+                self.conn.execute("DELETE FROM completed WHERE course_id = ? AND rel_path = ?", (cid, rel_video_path))
+
+    # Conjunto de rutas relativas vistas de un curso (para las barras de progreso).
+    def get_completed_set(self, course_path: str) -> Set[str]:
+        cid = self._course_id(course_path)
+        if cid is None:
+            return set()
+        return {r["rel_path"] for r in self.conn.execute("SELECT rel_path FROM completed WHERE course_id = ?", (cid,))}
 
     # =================================================
     # GESTIÓN DE APUNTES (NOTES)
     # =================================================
-    
-    # Guarda o recupera el texto de los apuntes para un video específico.
 
     def get_notes(self, course_path: str, rel_video_path: str) -> str:
-        key = self._get_course_key(course_path)
-        if key not in self.data["courses"]:
+        cid = self._course_id(course_path)
+        if cid is None:
             return ""
-        return self.data["courses"][key]["notes"].get(rel_video_path, "")
+        row = self.conn.execute("SELECT content FROM notes WHERE course_id = ? AND rel_path = ?",
+                                (cid, rel_video_path)).fetchone()
+        return row["content"] if row else ""
 
     # Un apunte vacío elimina la entrada en lugar de guardar una cadena vacía.
     def set_notes(self, course_path: str, rel_video_path: str, text: str) -> None:
-        key = self._ensure_course_exists(course_path)
-        notes = self.data["courses"][key]["notes"]
-        if text:
-            notes[rel_video_path] = text
-        else:
-            notes.pop(rel_video_path, None)
-        self.save_data()
+        with self.conn:
+            cid = self._course_id(course_path, create=True)
+            if text:
+                self.conn.execute("INSERT OR REPLACE INTO notes VALUES (?, ?, ?, ?)", (cid, rel_video_path, text, _now()))
+            else:
+                self.conn.execute("DELETE FROM notes WHERE course_id = ? AND rel_path = ?", (cid, rel_video_path))
 
     # Devuelve {ruta_relativa: apunte} de un curso (para exportar).
     def get_course_notes(self, course_path: str) -> Dict[str, str]:
-        key = self._get_course_key(course_path)
-        return dict(self.data["courses"].get(key, {}).get("notes", {}))
+        cid = self._course_id(course_path)
+        if cid is None:
+            return {}
+        return {r["rel_path"]: r["content"]
+                for r in self.conn.execute("SELECT rel_path, content FROM notes WHERE course_id = ?", (cid,))}
 
     # Devuelve {ruta_curso: {ruta_relativa: apunte}} de todos los cursos (para exportar).
     def get_all_notes(self) -> Dict[str, Dict[str, str]]:
-        return {course: dict(info.get("notes", {})) for course, info in self.data["courses"].items()}
+        result: Dict[str, Dict[str, str]] = {}
+        for r in self.conn.execute("SELECT c.path, n.rel_path, n.content FROM notes n JOIN courses c ON c.id = n.course_id"):
+            result.setdefault(r["path"], {})[r["rel_path"]] = r["content"]
+        return result
 
     # =================================================
     # GESTIÓN DE TEST Y EVALUACIONES
     # =================================================
-    
-    # Recupera el historial de exámenes y añade nuevos intentos.
 
     # 'test_key' es la ruta relativa del archivo .test dentro del curso, así dos capítulos con un test del mismo nombre no comparten historial.
     # 'legacy_key' es el nombre usado por versiones anteriores (solo el nombre del archivo); se consulta si aún no hay historial con la clave nueva.
 
+    def _attempts(self, cid: int, test_key: str) -> List[Dict[str, Any]]:
+        rows = self.conn.execute("SELECT data FROM test_attempts WHERE course_id = ? AND test_key = ? ORDER BY id",
+                                 (cid, test_key)).fetchall()
+        return [json.loads(r["data"]) for r in rows]
+
     def get_test_history(self, course_path: str, test_key: str, legacy_key: Optional[str] = None) -> List[Dict[str, Any]]:
-        key = self._get_course_key(course_path)
-        if key not in self.data["courses"]:
+        cid = self._course_id(course_path)
+        if cid is None:
             return []
-        tests = self.data["courses"][key]["tests"]
-        if test_key in tests:
-            return tests[test_key]
-        if legacy_key:
-            return tests.get(legacy_key, [])
-        return []
+        attempts = self._attempts(cid, test_key)
+        if not attempts and legacy_key:
+            attempts = self._attempts(cid, legacy_key)
+        return attempts
 
-    # Registra el resultado de una evaluación realizada por el usuario.
     # En el primer intento con la clave nueva se copia el historial antiguo para no perderlo (la entrada antigua se conserva, pues podría pertenecer a otro capítulo).
-
     def add_test_attempt(self, course_path: str, test_key: str, attempt_data: Dict[str, Any],
                          legacy_key: Optional[str] = None) -> None:
-        key = self._ensure_course_exists(course_path)
-        tests = self.data["courses"][key]["tests"]
-        if test_key not in tests:
-            tests[test_key] = list(tests.get(legacy_key, [])) if legacy_key else []
+        with self.conn:
+            cid = self._course_id(course_path, create=True)
+            if legacy_key and legacy_key != test_key and not self._attempts(cid, test_key):
+                for old in self._attempts(cid, legacy_key):
+                    self.conn.execute("INSERT INTO test_attempts (course_id, test_key, data) VALUES (?, ?, ?)",
+                                      (cid, test_key, json.dumps(old, ensure_ascii=False)))
+            self.conn.execute("INSERT INTO test_attempts (course_id, test_key, data) VALUES (?, ?, ?)",
+                              (cid, test_key, json.dumps(attempt_data, ensure_ascii=False)))
 
-        tests[test_key].append(attempt_data)
-        self.save_data()
+    # =================================================
+    # TIEMPO DE ESTUDIO (BASE DEL CALENDARIO)
+    # =================================================
+
+    # Suma segundos de reproducción al día indicado (hoy por defecto).
+    def add_study_time(self, course_path: str, rel_path: str, seconds: float, day: Optional[str] = None) -> None:
+        if seconds <= 0:
+            return
+        day = day or datetime.date.today().isoformat()
+        with self.conn:
+            cid = self._course_id(course_path, create=True)
+            self.conn.execute("""
+                INSERT INTO study_log (day, course_id, rel_path, seconds) VALUES (?, ?, ?, ?)
+                ON CONFLICT(day, course_id, rel_path) DO UPDATE SET seconds = seconds + excluded.seconds
+            """, (day, cid, rel_path, float(seconds)))
+
+    # Segundos estudiados por día entre dos fechas (incluidas), opcionalmente de un solo curso.
+    def get_study_time_by_day(self, start_day: str, end_day: str, course_path: Optional[str] = None) -> Dict[str, float]:
+        sql = "SELECT day, SUM(seconds) AS s FROM study_log WHERE day BETWEEN ? AND ?"
+        params: list = [start_day, end_day]
+        if course_path:
+            cid = self._course_id(course_path)
+            if cid is None:
+                return {}
+            sql += " AND course_id = ?"
+            params.append(cid)
+        sql += " GROUP BY day"
+        return {r["day"]: r["s"] for r in self.conn.execute(sql, params)}
 
     # =================================================
     # GESTIÓN DE DATOS (RESET Y LIMPIEZA)
     # =================================================
-    
-    # Funciones para borrar apuntes, historial o reiniciar la app de fábrica.
 
     # Borra/limpia todos los apuntes que ha realizado el usuario.
     def clear_all_notes(self) -> None:
-        for course_key in self.data["courses"]:
-            self.data["courses"][course_key]["notes"] = {}
-        self.save_data()
+        with self.conn:
+            self.conn.execute("DELETE FROM notes")
 
-    # Borra/limpia todo el historial de vídeos/audios completados que ha realizado el usuario.
+    # Borra/limpia todo el historial de vídeos/audios completados.
     def clear_all_history(self) -> None:
-        for course_key in self.data["courses"]:
-            self.data["courses"][course_key]["history"] = []
-        self.save_data()
+        with self.conn:
+            self.conn.execute("DELETE FROM completed")
 
-    # Borra/limpia todo el historial de puntajes de evaluaciones que ha realizado el usuario.
+    # Borra/limpia todo el historial de puntajes de evaluaciones.
     def clear_all_tests(self) -> None:
-        for course_key in self.data["courses"]:
-            self.data["courses"][course_key]["tests"] = {}
-        self.save_data()
+        with self.conn:
+            self.conn.execute("DELETE FROM test_attempts")
 
-    # Borra/limpia todo los datos almacenados en USER_DATA.DATA.
+    # Borra todos los datos (se conservan el tema y el idioma).
     def reset_all_data(self) -> None:
-        current_theme = self.get_theme()
-        self.data = {
-            "config": {"theme": current_theme, "ide_path": ""},
-            "courses": {}
-        }
-        self.save_data()
-    
-    
+        theme = self.get_theme()
+        language = self.get_setting("language")
+        with self.conn:
+            for table in ("study_log", "test_attempts", "notes", "completed", "courses", "settings"):
+                self.conn.execute(f"DELETE FROM {table}")
+            self._put_setting("theme", theme)
+            if language:
+                self._put_setting("language", language)
