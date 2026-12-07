@@ -91,8 +91,8 @@ class FileManager:
     # ABRIR EN IDE (OPEN_IN_IDE)
     # =================================================
     
-    # Intenta abrir una carpeta con el editor de código configurado (ej. VS Code).
-    # Orden de búsqueda: 1) ruta configurada en Opciones, 2) comando 'code' (VS Code) del PATH.
+    # Intenta abrir una carpeta con la aplicación configurada (editor de código, Blender, Photoshop...).
+    # Orden de búsqueda: 1) las rutas indicadas (aplicación del curso, IDE de Opciones), 2) comando 'code' (VS Code) del PATH.
     # Solo se intenta lanzar un ejecutable que realmente exista; así, si no se encuentra ninguno, se devuelve False y la ventana principal puede avisar al usuario.
     # No se usa shell=True: con él, Windows "lanzaba" siempre la consola aunque el programa no existiera, y el aviso de error nunca aparecía.
 
@@ -106,8 +106,8 @@ class FileManager:
         return shutil.which(cmd) or ""
 
     @staticmethod
-    def open_in_ide(path: str, ide_path_config: str = "") -> bool:
-        candidates = [c for c in (ide_path_config, "code") if c]
+    def open_in_ide(path: str, *preferred: str) -> bool:
+        candidates = [c for c in (*preferred, "code") if c]
 
         for cmd in candidates:
             executable = FileManager.resolve_executable(cmd)

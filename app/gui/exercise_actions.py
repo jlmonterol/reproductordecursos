@@ -18,22 +18,24 @@ from PyQt6.QtWidgets import QMessageBox, QSpacerItem, QSizePolicy
 
 from app.data.data_manager import DataManager
 from app.logic.file_manager import FileManager
+from app.logic.course_config import CourseConfig, DEFAULT_EXERCISE_PREFIXES
 from app.gui.dialogs.message_dialogs import show_info, ask_open_location
+from app.utils.helpers import natural_sort_key
 
-# Prefijos de las carpetas que se consideran "ejercicios" dentro de un capítulo.
-EXERCISE_PREFIXES = ("ejercicio",)  # "ejercicio" cubre también "ejercicios"
+# Prefijos por defecto de las carpetas que se consideran "ejercicios" dentro de un capítulo (cada curso puede definir los suyos).
+EXERCISE_PREFIXES = tuple(DEFAULT_EXERCISE_PREFIXES)
 
 # =================================================
 # FUNCIÓN FIND_EXERCISE_FOLDER (BUSCAR CARPETA)
 # =================================================
 
-# Devuelve la primera carpeta de ejercicios de un capítulo (orden alfabético) o None.
+# Devuelve la primera carpeta de ejercicios de un capítulo (orden natural) o None.
 
-def find_exercise_folder(chapter_dir: str) -> Optional[str]:
+def find_exercise_folder(chapter_dir: str, prefixes=EXERCISE_PREFIXES) -> Optional[str]:
     try:
-        for entry in sorted(os.listdir(chapter_dir)):
+        for entry in sorted(os.listdir(chapter_dir), key=natural_sort_key):
             full_path = os.path.join(chapter_dir, entry)
-            if os.path.isdir(full_path) and entry.lower().startswith(EXERCISE_PREFIXES):
+            if os.path.isdir(full_path) and entry.lower().startswith(tuple(prefixes)):
                 return full_path
     except OSError:
         pass
@@ -50,17 +52,22 @@ class ExerciseActions:
         self.data_manager = data_manager
 
     # Ruta destino: DirectorioTrabajo / NombreCurso / NombreCapítulo (None si no hay directorio de trabajo).
+    # Se usa el directorio de trabajo propio del curso si lo tiene; si no, el global de Opciones.
     def _work_target_path(self, course_path: str, chapter_dir: str) -> Optional[str]:
-        return FileManager.get_work_target_path(self.data_manager.get_work_dir(), course_path, chapter_dir)
+        work_dir = CourseConfig.load(self.data_manager, course_path).work_dir or self.data_manager.get_work_dir()
+        return FileManager.get_work_target_path(work_dir, course_path, chapter_dir)
 
     # =================================================
-    # ABRIR EN IDE
+    # ABRIR EN IDE / APLICACIÓN DEL CURSO
     # =================================================
 
-    def open_path_in_ide(self, path: str) -> None:
-        if not FileManager.open_in_ide(path, self.data_manager.get_ide_path()):
-            QMessageBox.warning(self.parent, "IDE no encontrado",
-                                "No se pudo abrir un editor de código.\nConfigura la ruta en 'Opciones'.")
+    # Orden: aplicación propia del curso, IDE de Opciones y, por último, VS Code ('code').
+    def open_path_in_ide(self, path: str, course_path: str = "") -> None:
+        app_path = CourseConfig.load(self.data_manager, course_path).app_path if course_path else ""
+        if not FileManager.open_in_ide(path, app_path, self.data_manager.get_ide_path()):
+            QMessageBox.warning(self.parent, "Aplicación no encontrada",
+                                "No se pudo abrir la aplicación ni un editor de código.\n"
+                                "Configúrala en 'Configurar curso' o en 'Opciones'.")
 
     # Pregunta si abrir la carpeta original o la de trabajo. Si se elige la de trabajo y aún no tiene archivos, ofrece copiarlos primero.
     def open_exercises(self, exercises_path: str, chapter_dir: str, course_path: str) -> None:
@@ -68,7 +75,7 @@ class ExerciseActions:
         if choice is None:
             return
         if choice == "original":
-            self.open_path_in_ide(exercises_path)
+            self.open_path_in_ide(exercises_path, course_path)
             return
 
         target_path = self._work_target_path(course_path, chapter_dir)
@@ -77,7 +84,7 @@ class ExerciseActions:
             return
 
         if FileManager.target_exists_and_not_empty(target_path):
-            self.open_path_in_ide(target_path)
+            self.open_path_in_ide(target_path, course_path)
             return
 
         msg_box = QMessageBox(self.parent)
@@ -90,7 +97,7 @@ class ExerciseActions:
         msg_box.exec()
 
         if msg_box.clickedButton() == btn_yes and self.copy_to_work_dir(exercises_path, chapter_dir, course_path):
-            self.open_path_in_ide(target_path)
+            self.open_path_in_ide(target_path, course_path)
 
     # =================================================
     # COPIAR AL DIRECTORIO DE TRABAJO

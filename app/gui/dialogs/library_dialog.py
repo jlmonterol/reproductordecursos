@@ -24,12 +24,14 @@ from app.data.data_manager import DataManager
 from app.logic.library import scan_library, summarize_course
 from app.gui.widgets.progress_delegate import ProgressDelegate, PROGRESS_ROLE
 from app.gui.dialogs.message_dialogs import show_info, ask_confirmation
+from app.gui.dialogs.course_settings_dialog import CourseSettingsDialog
 from app.utils.helpers import natural_sort_key
 
 # Ajuste donde se guardan las carpetas raíz escaneadas (para "Reescanear").
 LIBRARY_ROOTS_SETTING = "library_roots"
 
-COL_NAME, COL_PROGRESS, COL_TYPE, COL_PATH = range(4)
+COL_NAME, COL_PROGRESS, COL_SUBJECT, COL_TYPE, COL_PATH = range(5)
+COLUMN_COUNT = 5
 
 
 class _ScanCancelled(Exception):
@@ -74,14 +76,14 @@ class LibraryDialog(QDialog):
         layout = QVBoxLayout(self)
 
         self.txt_filter = QLineEdit()
-        self.txt_filter.setPlaceholderText("Buscar curso por nombre o ubicación...")
+        self.txt_filter.setPlaceholderText("Buscar curso por nombre, temática o ubicación...")
         self.txt_filter.setClearButtonEnabled(True)
         self.txt_filter.textChanged.connect(self._apply_filter)
         layout.addWidget(self.txt_filter)
 
         self.tree = QTreeWidget()
-        self.tree.setColumnCount(4)
-        self.tree.setHeaderLabels(["Curso", "Progreso", "Tipo", "Ubicación"])
+        self.tree.setColumnCount(COLUMN_COUNT)
+        self.tree.setHeaderLabels(["Curso", "Progreso", "Temática", "Tipo", "Ubicación"])
         self.tree.setRootIsDecorated(False)
         self.tree.setAlternatingRowColors(True)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -92,6 +94,7 @@ class LibraryDialog(QDialog):
         header.setSectionResizeMode(COL_PATH, QHeaderView.ResizeMode.Stretch)
         self.tree.setColumnWidth(COL_NAME, 280)
         self.tree.setColumnWidth(COL_PROGRESS, 170)
+        self.tree.setColumnWidth(COL_SUBJECT, 110)
         self.tree.setColumnWidth(COL_TYPE, 60)
         self.tree.itemDoubleClicked.connect(lambda *_: self._open_selected())
         self.tree.itemSelectionChanged.connect(self._update_buttons)
@@ -111,6 +114,9 @@ class LibraryDialog(QDialog):
         self.btn_rescan = QPushButton("Reescanear")
         self.btn_rescan.setToolTip("Vuelve a buscar cursos en las carpetas añadidas (detecta cursos nuevos y cambios).")
         self.btn_rescan.clicked.connect(self._rescan)
+        self.btn_settings = QPushButton("Configurar...")
+        self.btn_settings.setToolTip("Temática, aplicación para prácticas y carpetas propias del curso seleccionado.")
+        self.btn_settings.clicked.connect(self._configure_selected)
         self.btn_remove = QPushButton("Quitar")
         self.btn_remove.setToolTip("Quita el curso de la biblioteca. No borra archivos ni tu progreso.")
         self.btn_remove.clicked.connect(self._remove_selected)
@@ -120,12 +126,12 @@ class LibraryDialog(QDialog):
         btn_close = QPushButton("Cerrar")
         btn_close.clicked.connect(self.reject)
 
-        for b in (btn_add_root, btn_add_course, self.btn_rescan, self.btn_remove):
+        for b in (btn_add_root, btn_add_course, self.btn_rescan, self.btn_settings, self.btn_remove):
             buttons.addWidget(b)
         buttons.addStretch()
         buttons.addWidget(self.btn_open)
         buttons.addWidget(btn_close)
-        for b in (btn_add_root, btn_add_course, self.btn_rescan, self.btn_remove, self.btn_open, btn_close):
+        for b in (btn_add_root, btn_add_course, self.btn_rescan, self.btn_settings, self.btn_remove, self.btn_open, btn_close):
             b.setCursor(Qt.CursorShape.PointingHandCursor)
         layout.addLayout(buttons)
 
@@ -144,6 +150,7 @@ class LibraryDialog(QDialog):
             item = _CourseItem(self.tree)
             item.setText(COL_NAME, c["name"])
             item.setText(COL_TYPE, "Audio" if c["is_audio"] else "Vídeo")
+            item.setText(COL_SUBJECT, c.get("subject", ""))
             item.setText(COL_PATH, c["path"])
             item.setToolTip(COL_PATH, c["path"])
             item.setData(COL_NAME, Qt.ItemDataRole.UserRole, c)
@@ -165,7 +172,7 @@ class LibraryDialog(QDialog):
                 # La carpeta ya no está (disco desconectado, movida...): se muestra en gris.
                 font = item.font(COL_NAME)
                 font.setItalic(True)
-                for col in range(4):
+                for col in range(COLUMN_COUNT):
                     item.setForeground(col, Qt.GlobalColor.gray)
                     item.setFont(col, font)
                 item.setToolTip(COL_NAME, "No se encuentra la carpeta (¿disco desconectado o curso movido?)")
@@ -193,7 +200,7 @@ class LibraryDialog(QDialog):
         text = text.strip().casefold()
         for i in range(self.tree.topLevelItemCount()):
             item = self.tree.topLevelItem(i)
-            visible = not text or text in item.text(COL_NAME).casefold() or text in item.text(COL_PATH).casefold()
+            visible = not text or any(text in item.text(col).casefold() for col in (COL_NAME, COL_SUBJECT, COL_PATH))
             item.setHidden(not visible)
 
     def _selected_course(self):
@@ -206,6 +213,7 @@ class LibraryDialog(QDialog):
         course = self._selected_course()
         self.btn_open.setEnabled(bool(course and course["exists"]))
         self.btn_remove.setEnabled(course is not None)
+        self.btn_settings.setEnabled(bool(course and course["exists"]))
 
     # =================================================
     # ACCIONES
@@ -218,6 +226,12 @@ class LibraryDialog(QDialog):
         self.selected_path = course["path"]
         self.selected_is_audio = course["is_audio"]
         self.accept()
+
+    def _configure_selected(self):
+        course = self._selected_course()
+        if course and course["exists"]:
+            if CourseSettingsDialog(self, self.data_manager, course["path"], course["name"]).exec():
+                self._reload(course["path"])
 
     def _remove_selected(self):
         course = self._selected_course()

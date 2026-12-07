@@ -40,6 +40,7 @@ from app.logic.player_ctrl import PlayerController
 from app.logic.scanner import CourseScanner
 from app.logic.pomodoro import PomodoroTimer
 from app.logic.library import summarize_course
+from app.logic.course_config import CourseConfig
 
 # Widgets y Diálogos Propios
 
@@ -53,8 +54,9 @@ from app.gui.dialogs.pomodoro_dialog import PomodoroDialog
 from app.gui.dialogs.test_dialog import TestEvaluationDialog
 from app.gui.dialogs.export_dialog import ExportNotesDialog
 from app.gui.dialogs.library_dialog import LibraryDialog
+from app.gui.dialogs.course_settings_dialog import CourseSettingsDialog
 from app.gui.dialogs.message_dialogs import show_info, ask_confirmation, show_course_info as show_course_info_dialog
-from app.gui.exercise_actions import ExerciseActions, EXERCISE_PREFIXES, find_exercise_folder
+from app.gui.exercise_actions import ExerciseActions, find_exercise_folder
 from app.gui.tree_manager import CourseTreeManager
 from app.gui.styles import apply_theme, slider_qss, title_color, time_label_color, link_color
 
@@ -99,6 +101,7 @@ class MainWindow(QMainWindow):
 
         # Variables de estado interno.
         self.course_path = ""
+        self.course_config = CourseConfig() # Configuración propia del curso abierto (temática, aplicación, carpetas...).
         self.current_media_info = {} # Diccionario con info del video actual.
         self.desc_text = None # Texto de la descripción del medio actual (se repinta al cambiar de tema).
 
@@ -505,6 +508,15 @@ class MainWindow(QMainWindow):
         self.course_progress.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.course_progress.setToolTip("Progreso del curso")
         v_chk_wrapper.addWidget(self.course_progress)
+
+        # Configuración propia del curso (temática, aplicación para prácticas, carpetas...).
+        self.btn_course_settings = QPushButton("Configurar curso")
+        self.btn_course_settings.setToolTip("Temática, aplicación para las prácticas, carpetas de ejercicios, "
+                                            "recursos y directorio de trabajo de este curso. (Alt + K)")
+        self.btn_course_settings.setFixedWidth(170)
+        self.btn_course_settings.setEnabled(False)
+        self.btn_course_settings.clicked.connect(self.show_course_settings)
+        v_chk_wrapper.addWidget(self.btn_course_settings)
         v_chk_wrapper.addStretch()
 
         header_layout.addLayout(v_chk_wrapper)
@@ -899,10 +911,28 @@ class MainWindow(QMainWindow):
     #   BIBLIOTECA DE CURSOS
     # =============================================================
 
+    # Edita la configuración del curso abierto y refresca los botones de ejercicios/recursos.
+    def show_course_settings(self):
+        if not self.course_path:
+            return
+        dlg = CourseSettingsDialog(self, self.data_manager, self.course_path)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.course_config = dlg.config
+            parent_dir = self.current_media_info.get("parent_dir") if self.current_media_info else None
+            if parent_dir:
+                self._load_related_files(parent_dir)
+            else:
+                self._clear_related_files()
+                self._add_resources_button()
+
     def show_library(self):
         dlg = LibraryDialog(self, self.data_manager, self.course_path)
-        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_path:
+        accepted = dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_path
+        if accepted:
             self._open_course(dlg.selected_path, force_audio=True if dlg.selected_is_audio else None)
+        elif self.course_path:
+            # Desde la biblioteca se pudo cambiar la configuración del curso abierto.
+            self.course_config = CourseConfig.load(self.data_manager, self.course_path)
 
     # =============================================================
     #   APERTURA DE CURSOS (_OPEN_COURSE)
@@ -917,6 +947,8 @@ class MainWindow(QMainWindow):
         self._save_notes_if_modified()
 
         self.course_path = path
+        self.course_config = CourseConfig.load(self.data_manager, path)
+        self.btn_course_settings.setEnabled(True)
         self.data_manager.set_last_open_dir(path)
 
         # Reiniciar estado del curso anterior.
@@ -949,6 +981,7 @@ class MainWindow(QMainWindow):
         self.videoWidget.set_audio_mode(is_audio)
         self._apply_title_styles()
         self.img_course.load_from_folder(path)
+        self._add_resources_button()
 
         # Progreso: barras de capítulos y del curso.
         _, total = self._refresh_progress()
@@ -1487,8 +1520,21 @@ class MainWindow(QMainWindow):
                 if child.widget():
                     child.widget().deleteLater()
 
+    # Botón "Recursos del curso" (si el curso tiene configurada una carpeta de recursos que exista).
+    def _add_resources_button(self):
+        resources = self.course_config.resources_path(self.course_path) if self.course_path else ""
+        if resources:
+            btn = QPushButton(" Recursos del curso")
+            btn.setToolTip(resources)
+            icon = resource_path(os.path.join("assets", "images", f"folder{'_dark' if self.dark_mode else '_light'}.svg"))
+            if os.path.exists(icon):
+                btn.setIcon(QIcon(icon))
+            btn.clicked.connect(lambda _=False, p=resources: QDesktopServices.openUrl(QUrl.fromLocalFile(p)))
+            self.files_layout.addWidget(btn)
+
     def _load_related_files(self, folder):
         self._clear_related_files()
+        self._add_resources_button()
 
         try:
             entries = sorted(os.listdir(folder), key=natural_sort_key)
@@ -1500,13 +1546,15 @@ class MainWindow(QMainWindow):
             full_p = os.path.join(folder, f)
             
             # SECCIÓN EJERCICIOS (Refactorizada con Widget)
-            if os.path.isdir(full_p) and f.lower().startswith(EXERCISE_PREFIXES):
-                
+            # Las carpetas de ejercicios/prácticas se reconocen por los prefijos configurados en el curso.
+            if os.path.isdir(full_p) and f.lower().startswith(self.course_config.prefixes):
+
                 ex_widget = ExerciseWidget(
                     parent=self.exercises_container,
-                    folder_path=full_p, 
-                    folder_name=f, 
-                    dark_mode=self.dark_mode
+                    folder_path=full_p,
+                    folder_name=f,
+                    dark_mode=self.dark_mode,
+                    app_name=self.course_config.app_name
                 )
                 
                 # CONECTAMOS las señales a nuestros métodos locales.
@@ -1533,7 +1581,7 @@ class MainWindow(QMainWindow):
         if not chapter_dir or not os.path.isdir(chapter_dir):
             return
 
-        exercises = find_exercise_folder(chapter_dir)
+        exercises = find_exercise_folder(chapter_dir, self.course_config.prefixes)
         if exercises:
             self.exercise_actions.open_exercises(exercises, chapter_dir, self.course_path)
         else:
@@ -1637,6 +1685,9 @@ class MainWindow(QMainWindow):
 
         # --- 3. MENÚS Y OPCIONES (Alt + Letra) --- #
         
+        # Alt + K: Configurar el curso abierto
+        QShortcut(QKeySequence("Alt+K"), self).activated.connect(self.show_course_settings)
+
         # Alt + B: Biblioteca de cursos
         QShortcut(QKeySequence("Alt+B"), self).activated.connect(self.show_library)
 

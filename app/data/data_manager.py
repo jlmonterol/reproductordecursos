@@ -353,10 +353,15 @@ class DataManager:
                 structure = json.loads(r["structure"] or "{}")
             except ValueError:
                 structure = {}
+            try:
+                config = json.loads(r["config"] or "{}")
+            except ValueError:
+                config = {}
             courses.append({
                 "path": r["path"], "name": r["name"], "is_audio": bool(r["is_audio"]),
                 "total_media": r["total_media"], "done": r["done"], "structure": structure,
                 "last_opened_at": r["last_opened_at"], "exists": os.path.isdir(r["path"]),
+                "subject": config.get("subject", "") if isinstance(config, dict) else "",
             })
         return courses
 

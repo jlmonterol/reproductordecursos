@@ -33,11 +33,13 @@ class ExerciseWidget(QWidget):
     # CONSTRUCTOR (__INIT__)
     # =================================================
     
-    def __init__(self, parent=None, folder_path="", folder_name="", dark_mode=False):
+    # 'app_name': nombre de la aplicación del curso para el botón ("Abrir en Blender"); vacío = "Abrir en el IDE".
+    def __init__(self, parent=None, folder_path="", folder_name="", dark_mode=False, app_name=""):
         super().__init__(parent)
         self.folder_path = folder_path
         self.folder_name = folder_name
         self.dark_mode = dark_mode
+        self.app_name = app_name
         
         # Callbacks: Funciones externas que se ejecutarán al hacer clic.
         # Se inyectan desde TreeManager o MainWindow.
@@ -78,7 +80,7 @@ class ExerciseWidget(QWidget):
             btn_open.setIcon(QIcon(icon_ex))
             
         # 2. Botón Abrir en IDE
-        btn_ide = QPushButton(" Abrir en el IDE")
+        btn_ide = QPushButton(f" Abrir en {self.app_name}" if self.app_name else " Abrir en el IDE")
         btn_ide.setToolTip("Elige dónde abrir los ejercicios. (F8)")
         # Llama al callback solo si está definido
         btn_ide.clicked.connect(lambda: self.on_open_ide_click(self.folder_path) if self.on_open_ide_click else None)
