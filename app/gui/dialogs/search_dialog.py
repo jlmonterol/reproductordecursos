@@ -5,6 +5,7 @@ Función: Ventana "Buscar": busca en el vídeo/audio actual, en el curso abierto
 - Condición: contiene, no contiene, igual a, diferente de, empieza por.
 - Filtros: visto / no visto, con / sin apuntes y fechas (visto o apunte modificado después / antes de un día).
   Sin texto, la búsqueda lista los vídeos/audios que cumplen los filtros.
+- "Solo este vídeo/audio" busca únicamente en el que se está reproduciendo (su nombre aparece en la opción).
 - Doble clic (o Intro) en un resultado: la ventana principal abre el curso y el vídeo/audio; si el
   resultado está en un apunte con marca de tiempo, el vídeo empieza en ese minuto.
 
@@ -34,6 +35,9 @@ from app.gui.widgets.study_charts import qdate
 from app.gui.styles import COMPLETED_GREEN
 from app.utils.helpers import format_ms_to_time
 from app.utils.i18n import tr
+
+# Caracteres como máximo del nombre del vídeo/audio actual en la opción "Solo este vídeo/audio: ...".
+SCOPE_NAME_MAX = 45
 
 # Ajuste donde se recuerdan las últimas opciones de búsqueda.
 SEARCH_OPTIONS_SETTING = "search_options"
@@ -99,7 +103,7 @@ class SearchDialog(QDialog):
         self.context = context
         self.results: List[S.SearchResult] = []
 
-        self.setWindowTitle(tr("Buscar"))
+        self.setWindowTitle(tr("Búsqueda"))
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
         self.resize(1050, 600)
         self._setup_ui()
@@ -138,16 +142,18 @@ class SearchDialog(QDialog):
         # Fila 2: dónde y en qué.
         grid.addWidget(QLabel(tr("Dónde:")), 1, 0)
         self.cmb_scope = QComboBox()
-        self.cmb_scope.addItem(tr("Vídeo/audio actual"), S.SCOPE_MEDIA)
+        self.cmb_scope.addItem(tr("Solo este vídeo/audio"), S.SCOPE_MEDIA)
         self.cmb_scope.addItem(tr("Curso actual"), S.SCOPE_COURSE)
         self.cmb_scope.addItem(tr("Todos los cursos de la biblioteca"), S.SCOPE_LIBRARY)
         grid.addWidget(self.cmb_scope, 1, 1)
         fields_row = QHBoxLayout()
+        fields_row.setSpacing(22)
         fields_row.addWidget(QLabel(tr("En:")))
         self.chk_fields = {}
         for field, label in ((S.FIELD_NAME, tr("Nombres de vídeos/audios")), (S.FIELD_SECTION, tr("Secciones")),
                              (S.FIELD_NOTES, tr("Apuntes")), (S.FIELD_DESCRIPTION, tr("Descripciones"))):
             chk = QCheckBox(label)
+            chk.setStyleSheet("QCheckBox { spacing: 7px; }")
             chk.setChecked(True)
             self.chk_fields[field] = chk
             fields_row.addWidget(chk)
@@ -182,8 +188,8 @@ class SearchDialog(QDialog):
         filters_row.addWidget(self.date_edit)
         self.btn_clear = QPushButton(tr("Quitar filtros"))
         self.btn_clear.clicked.connect(self.clear_filters)
-        filters_row.addWidget(self.btn_clear)
         filters_row.addStretch()
+        filters_row.addWidget(self.btn_clear)
         grid.addLayout(filters_row, 2, 2)
         grid.setColumnStretch(2, 1)
         layout.addLayout(grid)
@@ -246,6 +252,12 @@ class SearchDialog(QDialog):
         ctx = self.context()
         model = self.cmb_scope.model()
         model.item(0).setEnabled(bool(ctx.get("media_rel")))
+        # La opción muestra el nombre del vídeo/audio actual para que quede claro que solo busca en él.
+        name = ctx.get("media_name", "")
+        if len(name) > SCOPE_NAME_MAX:
+            name = name[:SCOPE_NAME_MAX - 1] + "…"
+        self.cmb_scope.setItemText(0, tr("Solo este vídeo/audio: {name}", name=name) if name else tr("Solo este vídeo/audio"))
+        self.cmb_scope.setItemData(0, ctx.get("media_name", ""), Qt.ItemDataRole.ToolTipRole)
         model.item(1).setEnabled(bool(ctx.get("course_path")))
         if not model.item(self.cmb_scope.currentIndex()).isEnabled():
             self.cmb_scope.setCurrentIndex(1 if ctx.get("course_path") else 2)
@@ -298,6 +310,7 @@ class SearchDialog(QDialog):
         return [target]
 
     def run_search(self):
+        self.refresh_context()
         query = self.build_query()
         if not query.fields and query.text.strip():
             self.lbl_count.setText(tr("Elige al menos dónde buscar: nombres, secciones, apuntes o descripciones."))
@@ -313,8 +326,13 @@ class SearchDialog(QDialog):
             self.lbl_count.setText(tr("Se muestran los primeros {n} resultados. Afina la búsqueda para ver el resto.",
                                       n=S.MAX_RESULTS))
         else:
-            self.lbl_count.setText(tr("{n} resultado(s).", n=len(self.results)) if self.results
-                                   else tr("No se encontró nada con esas condiciones."))
+            if self.results:
+                self.lbl_count.setText(tr("{n} resultado(s).", n=len(self.results)))
+            elif query.scope == S.SCOPE_MEDIA:
+                self.lbl_count.setText(tr("No se encontró nada en el vídeo/audio actual. Para buscar en todos los "
+                                          "vídeos/audios del curso, elige «Curso actual» en «Dónde»."))
+            else:
+                self.lbl_count.setText(tr("No se encontró nada con esas condiciones."))
 
     def _kind_label(self, result: S.SearchResult) -> str:
         if result.kind == S.KIND_NOTES and result.time_ms is not None:

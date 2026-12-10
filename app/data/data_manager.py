@@ -102,11 +102,27 @@ CREATE TABLE IF NOT EXISTS media_positions (
     updated_at  TEXT,
     PRIMARY KEY (course_id, rel_path)
 );
+
+-- Versiones anteriores de cada apunte (para recuperar uno borrado o estropeado sin querer).
+CREATE TABLE IF NOT EXISTS notes_history (
+    id        INTEGER PRIMARY KEY,
+    course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    rel_path  TEXT NOT NULL,
+    content   TEXT NOT NULL,
+    saved_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_notes_history ON notes_history(course_id, rel_path);
 """
 
 # Ajustes de reproducción: qué hacer con un medio empezado ("ask", "always", "never") y marcado automático como visto.
 RESUME_MODE_SETTING = "resume_mode"
 AUTO_COMPLETE_SETTING = "auto_complete"   # {"enabled": bool, "percent": int}
+
+# Apuntes: cada cuánto se guardan solos (milisegundos tras dejar de escribir; 0 = solo a mano) y versiones que se conservan.
+NOTES_AUTOSAVE_SETTING = "notes_autosave_ms"
+NOTES_AUTOSAVE_CHOICES = (2000, 30000, 60000, 300000, 0)
+NOTE_VERSIONS_KEPT = 10
+NOTE_VERSION_MINUTES = 10   # Durante una misma sesión de escritura, como mucho una versión cada 10 minutos.
 
 # Ajustes del calendario de estudio: metas en minutos por día de la semana (lunes..domingo) y fechas objetivo por curso.
 STUDY_GOALS_SETTING = "study_goals"
@@ -512,13 +528,54 @@ class DataManager:
         return row["content"] if row else ""
 
     # Un apunte vacío elimina la entrada en lugar de guardar una cadena vacía.
-    def set_notes(self, course_path: str, rel_video_path: str, text: str) -> None:
+    # Antes de sustituir un apunte, el contenido anterior se guarda como versión si 'force_version' es True
+    # (primer guardado tras abrir el medio, o un borrado grande) o si la última versión tiene más de NOTE_VERSION_MINUTES.
+    def set_notes(self, course_path: str, rel_video_path: str, text: str, force_version: bool = False) -> None:
         with self.conn:
             cid = self._course_id(course_path, create=True)
+            row = self.conn.execute("SELECT content FROM notes WHERE course_id = ? AND rel_path = ?",
+                                    (cid, rel_video_path)).fetchone()
+            previous = row["content"] if row else ""
+            if previous and previous != text:
+                self._keep_note_version(cid, rel_video_path, previous, force_version)
             if text:
                 self.conn.execute("INSERT OR REPLACE INTO notes VALUES (?, ?, ?, ?)", (cid, rel_video_path, text, _now()))
             else:
                 self.conn.execute("DELETE FROM notes WHERE course_id = ? AND rel_path = ?", (cid, rel_video_path))
+
+    def _keep_note_version(self, cid: int, rel_path: str, content: str, force: bool) -> None:
+        last = self.conn.execute("SELECT content, saved_at FROM notes_history WHERE course_id = ? AND rel_path = ? "
+                                 "ORDER BY id DESC LIMIT 1", (cid, rel_path)).fetchone()
+        if last and last["content"] == content:
+            return
+        if not force and last:
+            try:
+                age = datetime.datetime.now() - datetime.datetime.fromisoformat(last["saved_at"])
+            except ValueError:
+                age = datetime.timedelta.max
+            if age < datetime.timedelta(minutes=NOTE_VERSION_MINUTES):
+                return
+        self.conn.execute("INSERT INTO notes_history (course_id, rel_path, content, saved_at) VALUES (?, ?, ?, ?)",
+                          (cid, rel_path, content, _now()))
+        self.conn.execute("""DELETE FROM notes_history WHERE course_id = ? AND rel_path = ? AND id NOT IN
+                             (SELECT id FROM notes_history WHERE course_id = ? AND rel_path = ? ORDER BY id DESC LIMIT ?)""",
+                          (cid, rel_path, cid, rel_path, NOTE_VERSIONS_KEPT))
+
+    # Versiones anteriores de un apunte, de la más reciente a la más antigua: [{"id", "content", "saved_at"}].
+    def get_note_versions(self, course_path: str, rel_video_path: str) -> List[Dict[str, Any]]:
+        cid = self._course_id(course_path)
+        if cid is None:
+            return []
+        return [dict(r) for r in self.conn.execute(
+            "SELECT id, content, saved_at FROM notes_history WHERE course_id = ? AND rel_path = ? ORDER BY id DESC",
+            (cid, rel_video_path))]
+
+    def get_notes_autosave_ms(self) -> int:
+        value = self.get_setting(NOTES_AUTOSAVE_SETTING, NOTES_AUTOSAVE_CHOICES[0])
+        return value if value in NOTES_AUTOSAVE_CHOICES else NOTES_AUTOSAVE_CHOICES[0]
+
+    def set_notes_autosave_ms(self, value: int) -> None:
+        self.set_setting(NOTES_AUTOSAVE_SETTING, int(value))
 
     # Devuelve {ruta_relativa: apunte} de un curso (para exportar).
     def get_course_notes(self, course_path: str) -> Dict[str, str]:
@@ -726,6 +783,7 @@ class DataManager:
     def clear_all_notes(self) -> None:
         with self.conn:
             self.conn.execute("DELETE FROM notes")
+            self.conn.execute("DELETE FROM notes_history")
 
     # Borra/limpia todo el historial de vídeos/audios completados.
     def clear_all_history(self) -> None:
@@ -743,7 +801,7 @@ class DataManager:
         theme = self.get_theme()
         language = self.get_setting("language")
         with self.conn:
-            for table in ("media_positions", "study_manual", "study_log", "test_attempts", "notes", "completed", "courses", "settings"):
+            for table in ("notes_history", "media_positions", "study_manual", "study_log", "test_attempts", "notes", "completed", "courses", "settings"):
                 self.conn.execute(f"DELETE FROM {table}")
             self._put_setting("theme", theme)
             if language:

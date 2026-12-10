@@ -27,11 +27,11 @@ from PyQt6.QtWidgets import (
     QApplication, QSizePolicy, QDialog, QTabWidget, QAbstractItemView
 )
 from PyQt6.QtCore import Qt, QSize, QEvent, QTimer, QUrl, QByteArray, QProcess
-from PyQt6.QtGui import QIcon, QDesktopServices, QKeySequence, QShortcut, QCursor, QTextCursor
+from PyQt6.QtGui import QIcon, QDesktopServices, QKeySequence, QShortcut, QCursor, QTextCursor, QColor
 
 # Importaciones de NUESTRA arquitectura
 
-from app.config import (VIDEO_EXTS, AUDIO_EXTS, APP_NAME, DEFAULT_VOLUME, NOTES_AUTOSAVE_MS, STUDY_SAVE_MS,
+from app.config import (VIDEO_EXTS, AUDIO_EXTS, APP_NAME, DEFAULT_VOLUME, STUDY_SAVE_MS,
                         AUTHOR, CONTACT_EMAIL, FOOTER_EMAIL_SUBJECT, COPYRIGHT_YEAR)
 from app.utils.paths import resource_path
 from app.utils.helpers import (format_ms_to_time, format_playback_rate, clean_title_text, format_date_name, text_to_html_link,
@@ -62,7 +62,9 @@ from app.gui.dialogs.library_dialog import LibraryDialog
 from app.gui.dialogs.course_settings_dialog import CourseSettingsDialog
 from app.gui.dialogs.study_dialog import StudyDialog
 from app.gui.dialogs.search_dialog import SearchDialog
-from app.gui.dialogs.message_dialogs import show_info, ask_confirmation, ask_resume, show_course_info as show_course_info_dialog
+from app.gui.dialogs.message_dialogs import (show_info, ask_confirmation, ask_resume, ask_unsaved_notes,
+                                             NOTES_SAVE, NOTES_CANCEL, show_course_info as show_course_info_dialog)
+from app.gui.dialogs.note_versions_dialog import NoteVersionsDialog
 from app.gui.exercise_actions import ExerciseActions, find_exercise_folder
 from app.gui.tree_manager import CourseTreeManager
 from app.gui.styles import apply_theme, slider_qss, title_color, time_label_color, link_color
@@ -72,6 +74,12 @@ log = logging.getLogger(__name__)
 
 # El panel derecho pasó de 3 a 2 secciones; con una clave nueva no se aplica la posición guardada de la versión anterior.
 RIGHT_SPLITTER_KEY = "right_splitter_v2"
+
+# Apuntes: un borrado de todo el texto, o de más de la mitad (en apuntes de al menos 20 caracteres), no se guarda solo.
+BIG_DELETION_MIN_CHARS = 20
+BIG_DELETION_RATIO = 0.5
+UNSAVED_COLOR = "#e08a00"   # Naranja del aviso "apuntes sin guardar".
+CONTROL_GROUP_GAP = 14      # Espacio (px) a cada lado de los separadores de los botones del reproductor.
 
 # Posición de las pestañas de la parte inferior derecha.
 DESC_TAB, NOTES_TAB = 0, 1
@@ -115,6 +123,10 @@ class MainWindow(QMainWindow):
         self.study_save_timer.timeout.connect(self._save_position)
         self.study_save_timer.start()
         self.study_dialog = None
+        self._notes_baseline = 0          # Longitud del apunte al abrirlo o guardarlo (para detectar borrados grandes).
+        self._version_on_next_save = False
+        self._unsaved_item = None         # Ítem del árbol que muestra el icono de "apuntes sin guardar".
+        self._unsaved_icon = QIcon(resource_path(os.path.join("assets", "images", "unsaved_notes.svg")))
         self.search_dialog = None   # Ventana Buscar (no modal; se crea al abrirla por primera vez).
         self._forced_start_ms = None  # Si no es None, el próximo medio empieza aquí sin preguntar (resultados de búsqueda).
 
@@ -249,7 +261,9 @@ class MainWindow(QMainWindow):
             return
 
         # 0. No perder apuntes sin guardar, el tiempo de estudio, el punto donde se dejó el medio ni el volumen elegido.
-        self._save_notes_if_modified()
+        if not self._resolve_pending_notes():
+            event.ignore()
+            return
         self._save_position()
         self.study_tracker.set_playing(False)
         self.study_tracker.flush(force=True)
@@ -364,11 +378,11 @@ class MainWindow(QMainWindow):
         return None
 
     # Selecciona un nodo en el árbol y lo reproduce.
-    def _play_item(self, item):
+    def _play_item(self, item) -> bool:
         if item is None:
-            return
+            return False
         self.tree.setCurrentItem(item)
-        self.load_media(item.data(0, Qt.ItemDataRole.UserRole))
+        return self.load_media(item.data(0, Qt.ItemDataRole.UserRole)) is not False
 
     def play_next(self):
         self._cancel_countdown()
@@ -700,9 +714,9 @@ class MainWindow(QMainWindow):
         self.btn_next = self._control_button(tr("Reproducir el siguiente vídeo/audio. (Alt + Flecha Derecha)"), self.play_next)
         for btn in (self.btn_prev, self.btn_rewind, self.btn_play, self.btn_stop, self.btn_forward, self.btn_next):
             row.addWidget(btn)
-        row.addWidget(self._vertical_separator())
+        self._add_group_separator(row)
 
-        # Centro (2): Opciones.
+        # Centro (2): Repetir y reproducción continua. (3): Pantalla completa y panel lateral.
         self.btn_repeat = self._control_button(tr("Repetir indefinidamente: vuelve a reproducir el mismo audio/vídeo al finalizar. (F9)"))
         self.btn_repeat.setCheckable(True)
         self.btn_repeat.toggled.connect(self.toggle_repeat)
@@ -715,11 +729,14 @@ class MainWindow(QMainWindow):
         self.btn_fullscreen.clicked.connect(self.toggle_fullscreen)
         self.btn_sidebar = self._control_button(tr("Mostrar / ocultar el panel lateral para ampliar el vídeo. (F6)"), self.toggle_sidebar)
         self.btn_sidebar.setCheckable(True)
-        for btn in (self.btn_repeat, self.btn_continuous, self.btn_fullscreen, self.btn_sidebar):
+        for btn in (self.btn_repeat, self.btn_continuous):
             row.addWidget(btn)
-        row.addWidget(self._vertical_separator())
+        self._add_group_separator(row)
+        for btn in (self.btn_fullscreen, self.btn_sidebar):
+            row.addWidget(btn)
+        self._add_group_separator(row)
 
-        # Centro (3): Velocidad ("−  x1.0  +"; el botón central restablece la velocidad normal).
+        # Centro (4): Velocidad ("−  x1.0  +"; el botón central restablece la velocidad normal).
         btn_slower = self._control_button(tr("Más lento: disminuir la velocidad en 0.1x. (Ctrl + -)"), lambda: self.change_speed(-0.1))
         btn_slower.setText("−")
         self.btn_normal_speed = self._control_button(tr("Velocidad actual. Clic para volver a la normal (1.0x). (Ctrl + *)"),
@@ -797,9 +814,10 @@ class MainWindow(QMainWindow):
         # Autoguardado: cada cambio reinicia el temporizador; al dejar de escribir unos segundos se guarda solo.
         self.notes_autosave_timer = QTimer(self)
         self.notes_autosave_timer.setSingleShot(True)
-        self.notes_autosave_timer.setInterval(NOTES_AUTOSAVE_MS)
+        self.notes_autosave_timer.setInterval(max(1, self.data_manager.get_notes_autosave_ms()))
         self.notes_autosave_timer.timeout.connect(self._autosave_notes)
         self.notes_editor.edit.textChanged.connect(self._on_notes_changed)
+        self.notes_editor.modificationChanged.connect(lambda _: self._update_unsaved_indicator())
 
         # Indicador discreto del estado del guardado ("Guardado 10:32").
         self.lbl_notes_status = QLabel("")
@@ -808,8 +826,14 @@ class MainWindow(QMainWindow):
         self.btn_export_notes = QPushButton(tr("Exportar apuntes"))
         self.btn_export_notes.setToolTip(tr("Exporta los apuntes a CSV, HTML o Markdown. (Alt + E)"))
         self.btn_export_notes.clicked.connect(self.show_export_dialog)
+        self.btn_note_versions = QPushButton(tr("Versiones anteriores..."))
+        self.btn_note_versions.setToolTip(tr("Ver y recuperar versiones anteriores del apunte de este vídeo/audio "
+                                             "(por si se borró o cambió sin querer)."))
+        self.btn_note_versions.clicked.connect(self.show_note_versions)
+        self.btn_note_versions.setEnabled(False)
         h_notes_btns.addWidget(self.btn_save_notes)
         h_notes_btns.addWidget(self.btn_export_notes)
+        h_notes_btns.addWidget(self.btn_note_versions)
         h_notes_btns.addStretch()
         h_notes_btns.addWidget(self.lbl_notes_status)
         notes_layout.addLayout(h_notes_btns)
@@ -861,6 +885,12 @@ class MainWindow(QMainWindow):
         if slot:
             btn.clicked.connect(slot)
         return btn
+
+    # Separador entre grupos de botones del reproductor, con aire a ambos lados.
+    def _add_group_separator(self, row: QHBoxLayout):
+        row.addSpacing(CONTROL_GROUP_GAP)
+        row.addWidget(self._vertical_separator())
+        row.addSpacing(CONTROL_GROUP_GAP)
 
     @staticmethod
     def _vertical_separator() -> QFrame:
@@ -1068,7 +1098,15 @@ class MainWindow(QMainWindow):
             "course_name": os.path.basename(self.course_path.rstrip("\\/")) if self.course_path else "",
             "is_audio": self.is_audio_mode,
             "media_rel": safe_relpath(media, self.course_path) if media and self.course_path else "",
+            "media_name": self._media_display_name(media),
         }
+
+    # Nombre del medio tal como se ve en el árbol (o el del archivo, si no está en el árbol).
+    def _media_display_name(self, path: str) -> str:
+        if not path:
+            return ""
+        item = self._media_item_for(path)
+        return item.text(0) if item is not None else os.path.splitext(os.path.basename(path))[0]
 
     @staticmethod
     def _same_path(a: str, b: str) -> bool:
@@ -1077,10 +1115,11 @@ class MainWindow(QMainWindow):
     # Abre un resultado de la búsqueda: el curso (si es otro), el vídeo/audio y, si lo hay, el minuto de la marca de tiempo.
     def open_search_result(self, result):
         if not result.available or not os.path.isdir(result.course_path):
-            show_info(self, tr("Buscar"), tr("Ese vídeo/audio o curso no está disponible en este equipo."))
+            show_info(self, tr("Búsqueda"), tr("Ese vídeo/audio o curso no está disponible en este equipo."))
             return
         if not self._same_path(self.course_path, result.course_path):
-            self._open_course(result.course_path, force_audio=True if result.is_audio else None)
+            if not self._open_course(result.course_path, force_audio=True if result.is_audio else None):
+                return
 
         if result.kind == "course_info":
             self.show_course_info()
@@ -1092,14 +1131,16 @@ class MainWindow(QMainWindow):
         item = next((i for i in self._media_items()
                      if self._same_path(get_media_path(i.data(0, Qt.ItemDataRole.UserRole)), result.full_path)), None)
         if item is None:
-            show_info(self, tr("Buscar"), tr("No se encontró ese vídeo/audio en el curso."))
+            show_info(self, tr("Búsqueda"), tr("No se encontró ese vídeo/audio en el curso."))
             return
         is_current = self._same_path(get_media_path(self.current_media_info), result.full_path)
         if result.time_ms is not None and is_current:
             self.player.seek_to(result.time_ms)
         elif result.time_ms is not None or not is_current:
             self._forced_start_ms = result.time_ms
-            self._play_item(item)
+            if not self._play_item(item):
+                self._forced_start_ms = None
+                return
         self.tree.setCurrentItem(item)
         self.tree.scrollToItem(item)
 
@@ -1229,8 +1270,8 @@ class MainWindow(QMainWindow):
         dlg = LibraryDialog(self, self.data_manager, self.course_path)
         accepted = dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_path
         if accepted:
-            self._open_course(dlg.selected_path, force_audio=True if dlg.selected_is_audio else None)
-            if dlg.continue_requested:
+            if self._open_course(dlg.selected_path, force_audio=True if dlg.selected_is_audio else None) \
+                    and dlg.continue_requested:
                 self.continue_course()
         elif self.course_path:
             # Desde la biblioteca se pudo cambiar la configuración del curso abierto.
@@ -1245,8 +1286,9 @@ class MainWindow(QMainWindow):
     # 2. Reinicia por completo el estado del curso anterior (reproductor, cuenta regresiva, títulos, checkbox, apuntes, descripción, archivos y ejercicios).
     # 3. Detecta si es un curso de vídeo o de audio (salvo que 'force_audio' lo indique) y construye el árbol correspondiente.
 
-    def _open_course(self, path: str, force_audio: Optional[bool] = None):
-        self._save_notes_if_modified()
+    def _open_course(self, path: str, force_audio: Optional[bool] = None) -> bool:
+        if not self._resolve_pending_notes():
+            return False
         self._save_position()
 
         self.course_path = path
@@ -1264,6 +1306,10 @@ class MainWindow(QMainWindow):
         self.chk_completed.blockSignals(False)
         self.notes_editor.clear()
         self.lbl_notes_status.clear()
+        self._notes_baseline = 0
+        self._unsaved_item = None   # El árbol se reconstruye.
+        self.btn_note_versions.setEnabled(False)
+        self._update_unsaved_indicator()
         self.desc_text = None
         self.txt_desc.clear()
         self._clear_related_files()
@@ -1373,8 +1419,12 @@ class MainWindow(QMainWindow):
             log.error("Archivo no encontrado: %s", raw_path)
             return
 
-        # Guardar los apuntes y la posición del medio anterior antes de cambiar.
-        self._save_notes_if_modified()
+        # Guardar los apuntes y la posición del medio anterior antes de cambiar (si el usuario cancela, se queda en el actual).
+        if not self._resolve_pending_notes():
+            current = self._media_item_for(get_media_path(self.current_media_info))
+            if current is not None:
+                self.tree.setCurrentItem(current)
+            return False
         self._save_position()
         self.current_media_info = info
 
@@ -1439,6 +1489,10 @@ class MainWindow(QMainWindow):
         notes = self.data_manager.get_notes(self.course_path, rel_path)
         self.notes_editor.set_notes(notes)
         self.lbl_notes_status.clear()
+        self._notes_baseline = self._notes_length()
+        self._version_on_next_save = True   # El primer guardado de esta sesión conserva el apunte anterior como versión.
+        self.btn_note_versions.setEnabled(True)
+        self._update_unsaved_indicator()
 
         # 5. Carga de Descripción: un .txt con el mismo nombre que el medio.
         self.desc_text = NO_DESCRIPTION
@@ -1505,17 +1559,97 @@ class MainWindow(QMainWindow):
         if self._write_current_notes():
             show_info(self, tr("Guardado"), tr("Los apuntes se han guardado correctamente."))
 
-    # Cada cambio en el editor reinicia la cuenta atrás del autoguardado.
+    # Cada cambio en el editor reinicia la cuenta atrás del autoguardado (si no es "solo manual").
     def _on_notes_changed(self):
         if self.notes_editor.is_modified() and self.current_media_info:
-            self.lbl_notes_status.setText(tr("Sin guardar…"))
-            self.notes_autosave_timer.start()
+            if self.data_manager.get_notes_autosave_ms() > 0:
+                self.notes_autosave_timer.start()
+            self._update_unsaved_indicator()
 
     def _autosave_notes(self):
         self._save_notes_if_modified()
 
+    # Longitud del texto visible del apunte abierto (para detectar un borrado grande).
+    def _notes_length(self) -> int:
+        return len(self.notes_editor.edit.toPlainText().strip())
+
+    # True si se borró todo o más de la mitad de un apunte que tenía texto: entonces no se guarda solo.
+    def _is_big_deletion(self) -> bool:
+        base = getattr(self, "_notes_baseline", 0)
+        now = self._notes_length()
+        return base > 0 and (now == 0 or (base >= BIG_DELETION_MIN_CHARS and now < base * BIG_DELETION_RATIO))
+
+    # True si los cambios pendientes deben confirmarse a mano (guardado "solo manual" o un borrado grande).
+    def _needs_manual_save(self) -> bool:
+        return self.data_manager.get_notes_autosave_ms() == 0 or self._is_big_deletion()
+
+    # Aviso de "apuntes sin guardar": icono naranja en el árbol, asterisco en la pestaña ("Apuntes *") y texto junto a los botones.
+    def _update_unsaved_indicator(self):
+        pending = bool(self.current_media_info) and self.notes_editor.is_modified()
+        item = self._media_item_for(get_media_path(self.current_media_info)) if self.current_media_info else None
+        if item is not self._unsaved_item and self._unsaved_item is not None:
+            try:
+                self._unsaved_item.setIcon(0, QIcon())
+                self._unsaved_item.setToolTip(0, "")
+            except RuntimeError:
+                pass   # El árbol se reconstruyó (otro curso).
+            self._unsaved_item = None
+        if item is not None:
+            item.setIcon(0, self._unsaved_icon if pending else QIcon())
+            item.setToolTip(0, tr("Apuntes sin guardar") if pending else "")
+            self._unsaved_item = item if pending else None
+        self.info_tabs.setTabText(NOTES_TAB, tr("Apuntes") + (" *" if pending else ""))
+        self.info_tabs.tabBar().setTabTextColor(NOTES_TAB, QColor(UNSAVED_COLOR) if pending else QColor())
+        if pending:
+            text = (tr("⚠ Borraste gran parte del apunte: pulsa «Guardar apuntes» si es lo que quieres.")
+                    if self._is_big_deletion() else tr("⚠ Apuntes sin guardar"))
+            self.lbl_notes_status.setText(text)
+            self.lbl_notes_status.setStyleSheet(f"color: {UNSAVED_COLOR}; font-weight: bold;")
+        else:
+            self.lbl_notes_status.setStyleSheet("color: gray;")
+            if self.lbl_notes_status.text().startswith("⚠"):
+                self.lbl_notes_status.clear()
+
+    # Se llama antes de dejar el medio actual (otro medio, otro curso o cerrar). Devuelve False si el usuario cancela.
+    def _resolve_pending_notes(self) -> bool:
+        self.notes_autosave_timer.stop()
+        if not (self.current_media_info and self.notes_editor.is_modified()):
+            return True
+        if not self._needs_manual_save():
+            self._write_current_notes()
+            return True
+        choice = self._ask_unsaved_notes(self._is_big_deletion())
+        if choice == NOTES_CANCEL:
+            return False
+        if choice == NOTES_SAVE:
+            self._write_current_notes()
+        else:
+            self.notes_editor.set_modified(False)
+            self._update_unsaved_indicator()
+        return True
+
+    # Separado para poder sustituirlo en las pruebas automáticas.
+    def _ask_unsaved_notes(self, big_deletion: bool) -> str:
+        return ask_unsaved_notes(self, big_deletion)
+
+    # Ventana con las versiones anteriores del apunte abierto; al restaurar una, el apunte actual se guarda antes como versión.
+    def show_note_versions(self):
+        if not self.current_media_info:
+            return
+        rel_path = safe_relpath(get_media_path(self.current_media_info), self.course_path)
+        if self.notes_editor.is_modified():
+            self._write_current_notes(force_version=True)
+        dlg = NoteVersionsDialog(self, self.data_manager.get_note_versions(self.course_path, rel_path), self.dark_mode)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_content is not None:
+            self.data_manager.set_notes(self.course_path, rel_path, dlg.selected_content, force_version=True)
+            self.notes_editor.set_notes(dlg.selected_content)
+            self._notes_baseline = self._notes_length()
+            self._update_unsaved_indicator()
+            self.lbl_notes_status.setText(tr("Versión restaurada {time}", time=f"{datetime.datetime.now():%H:%M}"))
+
     # Escribe en la base de datos los apuntes del medio actual (en HTML). Devuelve True si se guardaron.
-    def _write_current_notes(self) -> bool:
+    # El contenido anterior queda como versión en el primer guardado tras abrir el medio y en los borrados grandes.
+    def _write_current_notes(self, force_version: bool = False) -> bool:
         if not self.current_media_info:
             return False
 
@@ -1524,17 +1658,24 @@ class MainWindow(QMainWindow):
             return False
 
         rel_path = safe_relpath(path, self.course_path)
-        self.data_manager.set_notes(self.course_path, rel_path, self.notes_editor.get_notes())
+        force = force_version or getattr(self, "_version_on_next_save", False) or self._is_big_deletion()
+        self.data_manager.set_notes(self.course_path, rel_path, self.notes_editor.get_notes(), force_version=force)
+        self._version_on_next_save = False
+        self._notes_baseline = self._notes_length()
         self.notes_editor.set_modified(False)
         self.notes_autosave_timer.stop()
+        self._update_unsaved_indicator()
         self.lbl_notes_status.setText(tr("Guardado {time}", time=f"{datetime.datetime.now():%H:%M}"))
         return True
 
-    # Guarda en silencio los apuntes pendientes; lo llaman el autoguardado, el cambio de medio o de curso y el cierre de la aplicación.
+    # Guarda en silencio los apuntes pendientes (autoguardado, antes de exportar, buscar o abrir Opciones).
+    # Con guardado "solo manual" o tras un borrado grande no guarda: los cambios quedan pendientes y se avisa.
     def _save_notes_if_modified(self):
         self.notes_autosave_timer.stop()
-        if self.notes_editor.is_modified():
+        if self.notes_editor.is_modified() and not self._needs_manual_save():
             self._write_current_notes()
+        else:
+            self._update_unsaved_indicator()
 
     # =================================================
     #   FUNCIONALIDADES EXTRA
@@ -1890,6 +2031,7 @@ class MainWindow(QMainWindow):
             return
         self.auto_complete = self.data_manager.get_auto_complete()
         self._update_today_line()  # Al borrar los datos desde Opciones, el tiempo de hoy vuelve a 0.
+        self.notes_autosave_timer.setInterval(max(1, self.data_manager.get_notes_autosave_ms()))
 
     # --- LÓGICA DE BOTONES --- #
 

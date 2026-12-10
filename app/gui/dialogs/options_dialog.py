@@ -117,6 +117,23 @@ class OptionsDialog(QDialog):
         row_auto.addWidget(self.spin_auto_complete)
         row_auto.addStretch()
         play_layout.addLayout(row_auto)
+
+        # Guardado de los apuntes: tiempo tras dejar de escribir o solo a mano.
+        row_notes = QHBoxLayout()
+        row_notes.addWidget(QLabel(tr("Guardar los apuntes automáticamente:")))
+        self.cmb_notes_autosave = QComboBox()
+        for text, ms in ((tr("A los 2 segundos de dejar de escribir"), 2000), (tr("A los 30 segundos"), 30000),
+                         (tr("Al minuto"), 60000), (tr("A los 5 minutos"), 300000),
+                         (tr("Nunca (solo con «Guardar apuntes»)"), 0)):
+            self.cmb_notes_autosave.addItem(text, ms)
+        self.cmb_notes_autosave.setCurrentIndex(max(0, self.cmb_notes_autosave.findData(
+            self.data_manager.get_notes_autosave_ms())))
+        self.cmb_notes_autosave.setToolTip(tr("Si borras todo o gran parte de un apunte, nunca se guarda solo: "
+                                              "hay que confirmarlo con «Guardar apuntes»."))
+        self.cmb_notes_autosave.currentIndexChanged.connect(
+            lambda _: self.data_manager.set_notes_autosave_ms(self.cmb_notes_autosave.currentData()))
+        row_notes.addWidget(self.cmb_notes_autosave, 1)
+        play_layout.addLayout(row_notes)
         layout.addWidget(play_group)
 
         # --- SECCIÓN IDE --- #

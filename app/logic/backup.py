@@ -38,7 +38,8 @@ MANIFEST_ENTRY = "manifest.json"
 
 # Columnas con rutas relativas dentro de cada curso (sus separadores se adaptan al sistema).
 _REL_PATH_COLUMNS = (("completed", "rel_path"), ("notes", "rel_path"), ("study_log", "rel_path"),
-                     ("media_positions", "rel_path"), ("test_attempts", "test_key"))
+                     ("media_positions", "rel_path"), ("notes_history", "rel_path"),
+                     ("test_attempts", "test_key"))
 
 
 class BackupError(Exception):

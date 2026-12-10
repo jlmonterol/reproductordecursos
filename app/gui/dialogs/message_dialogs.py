@@ -123,6 +123,41 @@ def ask_resume(parent, is_audio: bool, time_text: str) -> bool:
     return dlg.exec() == QDialog.DialogCode.Accepted
 
 # =================================================
+# APUNTES SIN GUARDAR (ASK_UNSAVED_NOTES)
+# =================================================
+
+NOTES_SAVE, NOTES_DISCARD, NOTES_CANCEL = "save", "discard", "cancel"
+
+# Se pregunta al salir de un vídeo/audio con apuntes sin guardar (guardado manual o un borrado grande).
+# Devuelve NOTES_SAVE, NOTES_DISCARD o NOTES_CANCEL (cerrar la ventana con la X equivale a cancelar).
+def ask_unsaved_notes(parent, big_deletion: bool) -> str:
+    dlg = _base_dialog(parent, tr("Apuntes sin guardar"), 420)
+    layout = QVBoxLayout(dlg)
+    if big_deletion:
+        text = tr("Borraste todo o gran parte del apunte de este vídeo/audio y aún no se ha guardado.\n\n"
+                  "¿Quieres guardarlo así? Si no, se conserva el apunte anterior.")
+    else:
+        text = tr("Los apuntes de este vídeo/audio tienen cambios sin guardar.\n\n¿Quieres guardarlos?")
+    layout.addLayout(_icon_and_text(dlg, QStyle.StandardPixmap.SP_MessageBoxWarning, text, center=False))
+    layout.addSpacing(10)
+    choice = {"value": NOTES_CANCEL}
+
+    def pick(value):
+        choice["value"] = value
+        dlg.accept()
+
+    btn_save = QPushButton(tr("Guardar"))
+    btn_save.clicked.connect(lambda: pick(NOTES_SAVE))
+    btn_discard = QPushButton(tr("No guardar"))
+    btn_discard.clicked.connect(lambda: pick(NOTES_DISCARD))
+    btn_cancel = QPushButton(tr("Cancelar"))
+    btn_cancel.clicked.connect(dlg.reject)
+    (btn_discard if big_deletion else btn_save).setDefault(True)
+    layout.addLayout(_centered_buttons(btn_save, btn_discard, btn_cancel))
+    dlg.exec()
+    return choice["value"]
+
+# =================================================
 # INFORMACIÓN DEL CURSO (SHOW_COURSE_INFO)
 # =================================================
 
