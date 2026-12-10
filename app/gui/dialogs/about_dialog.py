@@ -50,7 +50,7 @@ class AboutDialog(QDialog):
         body_text = tr(
             "Esta aplicación ha sido desarrollada con Python utilizando la biblioteca PyQt6 y "
             "la librería multimedia VLC. Su propósito es exclusivamente académico, orientado "
-            "a cursos de programación.\n\n"
+            "a cursos digitales, y nació originalmente de una idea surgida en cursos de programación.\n\n"
             "No persigue fines de lucro; su objetivo es ofrecer una herramienta práctica para "
             "reproducir los videos de manera dinámica y agradable.\n\n"
             "El uso adecuado de este aplicativo recae únicamente en el usuario, quien se "

@@ -1,6 +1,6 @@
 {
-  "14 de Diciembre del 2025": "December 14, 2025",
-  "Esta aplicación ha sido desarrollada con Python utilizando la biblioteca PyQt6 y la librería multimedia VLC. Su propósito es exclusivamente académico, orientado a cursos de programación.\n\nNo persigue fines de lucro; su objetivo es ofrecer una herramienta práctica para reproducir los videos de manera dinámica y agradable.\n\nEl uso adecuado de este aplicativo recae únicamente en el usuario, quien se compromete a no difundir material protegido por derechos de autor, como cursos de pago.\n\nGracias por utilizarla, por dedicar unos minutos a leer este mensaje y, sobre todo, por tu interés en aprender a programar.\n\n¡ Saludos !": "This application was developed in Python using the PyQt6 library and the VLC multimedia library. Its purpose is purely academic, aimed at programming courses.\n\nIt is non-profit; its goal is to offer a practical tool to play course videos in a dynamic and enjoyable way.\n\nThe proper use of this application is solely the user's responsibility, who agrees not to distribute copyrighted material, such as paid courses.\n\nThank you for using it, for taking a few minutes to read this message and, above all, for your interest in learning to program.\n\nBest regards!",
+  "10 de Diciembre del 2026": "December 10, 2026",
+  "Esta aplicación ha sido desarrollada con Python utilizando la biblioteca PyQt6 y la librería multimedia VLC. Su propósito es exclusivamente académico, orientado a cursos digitales, y nació originalmente de una idea surgida en cursos de programación.\n\nNo persigue fines de lucro; su objetivo es ofrecer una herramienta práctica para reproducir los videos de manera dinámica y agradable.\n\nEl uso adecuado de este aplicativo recae únicamente en el usuario, quien se compromete a no difundir material protegido por derechos de autor, como cursos de pago.\n\nGracias por utilizarla, por dedicar unos minutos a leer este mensaje y, sobre todo, por tu interés en aprender a programar.\n\n¡ Saludos !": "This application was developed in Python using the PyQt6 library and the VLC multimedia library. Its purpose is purely academic, aimed at digital courses, and it originally grew out of an idea that came up in programming courses.\n\nIt is non-profit; its goal is to offer a practical tool to play course videos in a dynamic and enjoyable way.\n\nThe proper use of this application is solely the user's responsibility, who agrees not to distribute copyrighted material, such as paid courses.\n\nThank you for using it, for taking a few minutes to read this message and, above all, for your interest in learning to program.\n\nBest regards!",
   "Acerca de: Reproductor de Cursos": "About: Course Player",
   "Aceptar": "OK",
   "Versión {version}": "Version {version}",
@@ -398,7 +398,7 @@
   "Acerca de": "About",
   "Información sobre esta aplicación. (F1)": "Information about this application. (F1)",
   "Tiempo estudiado hoy. Pulsa para abrir el calendario de estudio. (Alt + L)": "Time studied today. Click to open the study calendar. (Alt + L)",
-  "Creado por: <b>{author}</b> · {year}": "Created by: <b>{author}</b> · {year}",
+  "Creado por:": "Created by:",
   "Se abre tu correo… ¡y espero tu mensaje alegre! ;)": "Your email opens… and I look forward to your cheerful message! ;)",
   "Ningún curso abierto": "No course open",
   "Abre un curso desde la Biblioteca (Alt + B)": "Open a course from the Library (Alt + B)",

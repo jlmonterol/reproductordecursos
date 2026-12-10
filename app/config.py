@@ -12,14 +12,14 @@ de carpetas de datos.
 # =================================================
 
 # Metadatos de la aplicación
-APP_NAME = "Reproductor de Cursos v2.1"
-APP_VERSION = "2.1"
-PUBLISH_DATE = "14 de Diciembre del 2025"
+APP_NAME = "Reproductor de Cursos v2.7"
+APP_VERSION = "2.7"
+PUBLISH_DATE = "10 de Diciembre del 2026"
 AUTHOR = "Jose Luis Montero Laguado"
 CONTACT_EMAIL = "jlmonterol@outlook.com"
 # Asunto pre-codificado del enlace mailto: del pie de la ventana principal (los espacios son %20)
 FOOTER_EMAIL_SUBJECT = "Muchas%20gracias%20por%20compartir%20el%20Reproductor%20de%20Cursos"
-COPYRIGHT_YEAR = "2025"
+COPYRIGHT_YEAR = "2026"
 REPO_GITHUB = "https://github.com/jlmonterol/reproductordecursos"
 
 # =================================================

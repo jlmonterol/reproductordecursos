@@ -506,21 +506,31 @@ class MainWindow(QMainWindow):
         self.lbl_pomodoro_status.setStyleSheet("color: #aa0000; font-weight: bold;")
         left_layout.addWidget(self.lbl_pomodoro_status)
 
-        # Footer (Información de Autor y Correo), en dos líneas para dejar más alto al árbol.
+        # Footer en cuatro líneas: "Creado por:", autor, año y correo.
         footer_widget = QWidget()
         footer_layout = QVBoxLayout(footer_widget)
         footer_layout.setContentsMargins(0, 6, 0, 0)
         footer_layout.setSpacing(1)
 
         # Autor, correo y año salen de app/config.py (un único lugar para actualizarlos).
-        lbl_created = QLabel(tr("Creado por: <b>{author}</b> · {year}", author=AUTHOR, year=COPYRIGHT_YEAR))
+        lbl_created = QLabel(tr("Creado por:"))
         lbl_created.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl_created.setStyleSheet("font-weight: bold;")
+
+        lbl_name = QLabel(AUTHOR)
+        lbl_name.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        lbl_year = QLabel(COPYRIGHT_YEAR)
+        lbl_year.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl_year.setStyleSheet("font-weight: bold;")
 
         self.lbl_email = EmailLabel(f"mailto:{CONTACT_EMAIL}?subject={FOOTER_EMAIL_SUBJECT}", CONTACT_EMAIL)
         self.lbl_email.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_email.setToolTip(tr("Se abre tu correo… ¡y espero tu mensaje alegre! ;)"))
 
         footer_layout.addWidget(lbl_created)
+        footer_layout.addWidget(lbl_name)
+        footer_layout.addWidget(lbl_year)
         footer_layout.addWidget(self.lbl_email)
 
         left_layout.addWidget(footer_widget)
