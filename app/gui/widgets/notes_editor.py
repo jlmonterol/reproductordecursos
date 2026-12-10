@@ -27,7 +27,7 @@ from PyQt6.QtGui import (
 from app.utils.helpers import (
     URL_TRAILING_PUNCTUATION, url_to_href, plain_text_to_html_fragment
 )
-from app.utils.notes_format import note_to_html, is_note_empty
+from app.utils.notes_format import note_to_html, is_note_empty, time_href, parse_time_href, time_label
 from app.utils.i18n import tr
 
 # Colores predefinidos para el texto y el resaltado (nombre visible, color). El nombre se traduce al crear el menú.
@@ -94,12 +94,15 @@ class LinkDialog(QDialog):
 
 class RichNotesEdit(QTextEdit):
 
+    # Ctrl + clic en una marca de tiempo: milisegundos a los que debe saltar el vídeo.
+    time_link_activated = pyqtSignal(int)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAcceptRichText(True)
         self.setMouseTracking(True)
         self.viewport().setMouseTracking(True)
-        self.setPlaceholderText(tr("Escribe aquí tus apuntes. Las direcciones web se convierten en enlaces (Ctrl + clic para abrirlos)."))
+        self.setPlaceholderText(tr("Escribe aquí tus apuntes. Las direcciones web se convierten en enlaces (Ctrl + clic para abrirlos). Ctrl+T inserta el minuto actual del vídeo."))
 
     # --- Color de enlace según el tema actual --- #
 
@@ -214,15 +217,28 @@ class RichNotesEdit(QTextEdit):
         self.viewport().setCursor(
             Qt.CursorShape.PointingHandCursor if (over_link and ctrl) else Qt.CursorShape.IBeamCursor
         )
-        self.setToolTip(tr("Ctrl + clic para abrir el enlace") if over_link else "")
+        href = self.anchorAt(event.pos())
+        time_ms = parse_time_href(href)
+        if time_ms is not None:
+            self.setToolTip(tr("Ctrl + clic para ir a {time} del vídeo/audio", time=time_label(time_ms)))
+        else:
+            self.setToolTip(tr("Ctrl + clic para abrir el enlace") if over_link else "")
         super().mouseMoveEvent(event)
+
+    # Abre un enlace: las marcas de tiempo mueven el vídeo; el resto se abre en el navegador/sistema.
+    def open_href(self, href: str):
+        time_ms = parse_time_href(href)
+        if time_ms is not None:
+            self.time_link_activated.emit(time_ms)
+        else:
+            QDesktopServices.openUrl(QUrl(href))
 
     def mouseReleaseEvent(self, event):
         if (event.button() == Qt.MouseButton.LeftButton
                 and event.modifiers() & Qt.KeyboardModifier.ControlModifier):
             href = self.anchorAt(event.pos())
             if href:
-                QDesktopServices.openUrl(QUrl(href))
+                self.open_href(href)
                 return
         super().mouseReleaseEvent(event)
 
@@ -240,8 +256,13 @@ class RichNotesEdit(QTextEdit):
         act_plain.triggered.connect(self.paste_as_plain_text)
 
         menu.addSeparator()
-        if href:
-            menu.addAction(tr("Abrir enlace")).triggered.connect(lambda: QDesktopServices.openUrl(QUrl(href)))
+        time_ms = parse_time_href(href)
+        if time_ms is not None:
+            menu.addAction(tr("Ir a {time}", time=time_label(time_ms))).triggered.connect(
+                lambda: self.time_link_activated.emit(time_ms))
+            menu.addAction(tr("Quitar marca de tiempo")).triggered.connect(lambda: self.remove_link(event.pos()))
+        elif href:
+            menu.addAction(tr("Abrir enlace")).triggered.connect(lambda: self.open_href(href))
             menu.addAction(tr("Copiar dirección del enlace")).triggered.connect(
                 lambda: QApplication.clipboard().setText(href))
             menu.addAction(tr("Editar enlace...")).triggered.connect(lambda: self.edit_link(event.pos()))
@@ -319,6 +340,8 @@ class NotesEditor(QWidget):
 
     # Emite True cuando hay cambios sin guardar y False cuando se guardan o se carga otro apunte.
     modificationChanged = pyqtSignal(bool)
+    # Ctrl + clic en una marca de tiempo (milisegundos).
+    time_link_activated = pyqtSignal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -331,12 +354,16 @@ class NotesEditor(QWidget):
         layout.addWidget(self.edit, 1)
 
         self.edit.document().modificationChanged.connect(self.modificationChanged.emit)
+        self.edit.time_link_activated.connect(self.time_link_activated.emit)
+        # Función que devuelve el tiempo actual del vídeo en ms (-1 si no hay ninguno); la fija la ventana principal.
+        self._time_provider = lambda: -1
         self.edit.currentCharFormatChanged.connect(self._sync_toolbar)
         self.edit.cursorPositionChanged.connect(self._sync_list_buttons)
 
         # Atajos de formato (activos solo cuando el editor tiene el foco).
         for keys, slot in (("Ctrl+B", self.toggle_bold), ("Ctrl+I", self.toggle_italic),
-                           ("Ctrl+U", self.toggle_underline), ("Ctrl+K", self.edit.edit_link)):
+                           ("Ctrl+U", self.toggle_underline), ("Ctrl+K", self.edit.edit_link),
+                           ("Ctrl+T", self.insert_timestamp)):
             sc = QShortcut(QKeySequence(keys), self.edit)
             sc.setContext(Qt.ShortcutContext.WidgetShortcut)
             sc.activated.connect(slot)
@@ -396,14 +423,40 @@ class NotesEditor(QWidget):
         self.btn_numbers = self._tool_button(tr("1. Lista"), tr("Lista numerada"), self.toggle_numbers, True)
         self.btn_link = self._tool_button(tr("Enlace"), tr("Insertar o editar enlace (Ctrl+K)"), lambda: self.edit.edit_link())
         self.btn_clear = self._tool_button(tr("Quitar formato"), tr("Quitar el formato del texto seleccionado"), self.clear_format)
+        self.btn_timestamp = self._tool_button(tr("⏱ Marca de tiempo"),
+                                               tr("Inserta el minuto actual del vídeo/audio; con Ctrl + clic sobre la marca, "
+                                                  "el vídeo vuelve a ese punto. (Ctrl+T)"), self.insert_timestamp)
 
         for w in (self.btn_bold, self.btn_italic, self.btn_underline, self._separator(),
                   self.btn_color, self.btn_highlight, self._separator(),
                   self.btn_bullets, self.btn_numbers, self._separator(),
-                  self.btn_link, self.btn_clear):
+                  self.btn_link, self.btn_clear, self._separator(), self.btn_timestamp):
             h.addWidget(w)
         h.addStretch()
         return bar
+
+    # =================================================
+    # MARCAS DE TIEMPO
+    # =================================================
+
+    def set_time_provider(self, provider):
+        self._time_provider = provider
+
+    # Inserta "[12:34]" (enlace al minuto actual) en el cursor, seguido de un espacio sin formato de enlace.
+    def insert_timestamp(self):
+        ms = self._time_provider()
+        if ms is None or ms < 0:
+            return
+        cursor = self.edit.textCursor()
+        plain = cursor.charFormat()
+        plain.setAnchor(False)
+        plain.setAnchorHref("")
+        plain.setFontUnderline(False)
+        plain.setForeground(self.edit.palette().color(QPalette.ColorRole.Text))
+        cursor.insertText(time_label(ms), self.edit._anchor_format(time_href(ms)))
+        cursor.insertText(" ", plain)
+        self.edit.setTextCursor(cursor)
+        self.edit.setFocus()
 
     def _build_color_menu(self, colors, on_pick, clear_text, on_clear) -> QMenu:
         menu = QMenu(self)

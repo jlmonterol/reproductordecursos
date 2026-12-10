@@ -97,6 +97,32 @@ def ask_confirmation(parent, title: str, text: str) -> bool:
     return dlg.exec() == QDialog.DialogCode.Accepted
 
 # =================================================
+# CONTINUAR DONDE LO DEJASTE (ASK_RESUME)
+# =================================================
+
+# Pregunta si se continúa un vídeo/audio empezado. Devuelve True = continuar desde 'time_text', False = desde el principio.
+
+def ask_resume(parent, is_audio: bool, time_text: str) -> bool:
+    dlg = _base_dialog(parent, tr("Continuar donde lo dejaste"), 380)
+    layout = QVBoxLayout(dlg)
+    question = (tr("¿Continuar el audio donde lo dejaste en tu última sesión?") if is_audio
+                else tr("¿Continuar el vídeo donde lo dejaste en tu última sesión?"))
+    text = question + "\n\n" + tr("Te quedaste en el minuto {time}.", time=time_text)
+    layout.addLayout(_icon_and_text(dlg, QStyle.StandardPixmap.SP_MessageBoxQuestion, text, center=False))
+    hint = QLabel(tr("Puedes cambiar esta pregunta en Opciones."))
+    hint.setStyleSheet("color: gray;")
+    layout.addWidget(hint, alignment=Qt.AlignmentFlag.AlignRight)
+    layout.addSpacing(10)
+
+    btn_yes = QPushButton(tr("Sí, continuar desde {time}", time=time_text))
+    btn_yes.setDefault(True)
+    btn_yes.clicked.connect(dlg.accept)
+    btn_no = QPushButton(tr("No, empezar desde el principio"))
+    btn_no.clicked.connect(dlg.reject)
+    layout.addLayout(_centered_buttons(btn_yes, btn_no))
+    return dlg.exec() == QDialog.DialogCode.Accepted
+
+# =================================================
 # INFORMACIÓN DEL CURSO (SHOW_COURSE_INFO)
 # =================================================
 

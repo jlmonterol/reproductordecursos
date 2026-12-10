@@ -9,10 +9,11 @@ Función: Ventana de configuración para elegir el idioma, la aplicación predet
 
 import sys
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QFileDialog, QMessageBox,
-                             QComboBox)  # type: ignore[reportMissingImports]
+                             QComboBox, QCheckBox, QSpinBox)  # type: ignore[reportMissingImports]
 from PyQt6.QtCore import Qt  # type: ignore[reportMissingImports]
 from app.data.data_manager import DataManager
 from app.utils.i18n import tr, LANGUAGES, DEFAULT_LANGUAGE, current_language
+from app.logic.playback_memory import RESUME_ASK, RESUME_ALWAYS, RESUME_NEVER
 
 # =================================================
 # CLASE OPTIONSDIALOG (CONFIGURACIÓN)
@@ -20,7 +21,7 @@ from app.utils.i18n import tr, LANGUAGES, DEFAULT_LANGUAGE, current_language
 
 # Ventana para configurar:
 
-# 1. Idioma de la interfaz (se aplica al reiniciar).
+# 1. Idioma de la interfaz (se aplica al reiniciar) y reproducción (continuar donde lo dejé, marcar como visto solo).
 # 2. Aplicación predeterminada para abrir ejercicios/prácticas (editor de código, Blender, Photoshop...).
 # 3. Directorio de Trabajo (donde se copian ejercicios).
 # 4. Acciones de limpieza (Borrar historial, apuntes, etc.).
@@ -72,6 +73,47 @@ class OptionsDialog(QDialog):
         self.lbl_lang_hint.setStyleSheet("color: gray;")
         lang_layout.addWidget(self.lbl_lang_hint, 1)
         layout.addWidget(lang_group)
+
+        # --- REPRODUCCIÓN --- #
+
+        play_group = QFrame()
+        play_group.setFrameShape(QFrame.Shape.StyledPanel)
+        play_layout = QVBoxLayout(play_group)
+        lbl_play = QLabel(tr("Reproducción:"))
+        lbl_play.setStyleSheet("font-weight: bold;")
+        play_layout.addWidget(lbl_play)
+
+        row_resume = QHBoxLayout()
+        row_resume.addWidget(QLabel(tr("Al abrir un vídeo/audio empezado:")))
+        self.cmb_resume = QComboBox()
+        for text, mode in ((tr("Preguntar si quiero continuar"), RESUME_ASK),
+                           (tr("Continuar siempre donde lo dejé"), RESUME_ALWAYS),
+                           (tr("Empezar siempre desde el principio"), RESUME_NEVER)):
+            self.cmb_resume.addItem(text, mode)
+        self.cmb_resume.setCurrentIndex(max(0, self.cmb_resume.findData(self.data_manager.get_resume_mode())))
+        self.cmb_resume.currentIndexChanged.connect(
+            lambda _: self.data_manager.set_resume_mode(self.cmb_resume.currentData()))
+        row_resume.addWidget(self.cmb_resume, 1)
+        play_layout.addLayout(row_resume)
+
+        row_auto = QHBoxLayout()
+        enabled, percent = self.data_manager.get_auto_complete()
+        self.chk_auto_complete = QCheckBox(tr("Marcar como visto automáticamente al llegar al"))
+        self.chk_auto_complete.setChecked(enabled)
+        self.spin_auto_complete = QSpinBox()
+        self.spin_auto_complete.setRange(50, 100)
+        self.spin_auto_complete.setSingleStep(5)
+        self.spin_auto_complete.setSuffix(" %")
+        self.spin_auto_complete.setValue(percent)
+        self.spin_auto_complete.setEnabled(enabled)
+        self.spin_auto_complete.setToolTip(tr("Porcentaje del vídeo/audio que hay que reproducir para darlo por visto."))
+        self.chk_auto_complete.toggled.connect(self._save_auto_complete)
+        self.spin_auto_complete.valueChanged.connect(self._save_auto_complete)
+        row_auto.addWidget(self.chk_auto_complete)
+        row_auto.addWidget(self.spin_auto_complete)
+        row_auto.addStretch()
+        play_layout.addLayout(row_auto)
+        layout.addWidget(play_group)
 
         # --- SECCIÓN IDE --- #
 
@@ -183,6 +225,10 @@ class OptionsDialog(QDialog):
     # =================================================
     # AUXILIAR BOTÓN PELIGRO (ADD_DANGER_BUTTON)
     # =================================================
+
+    def _save_auto_complete(self, *_):
+        self.spin_auto_complete.setEnabled(self.chk_auto_complete.isChecked())
+        self.data_manager.set_auto_complete(self.chk_auto_complete.isChecked(), self.spin_auto_complete.value())
 
     def add_danger_button(self, text, slot, layout) -> QPushButton:
         btn = QPushButton(text)

@@ -43,6 +43,8 @@ from app.logic.library import summarize_course
 from app.logic.course_config import CourseConfig, app_display_name
 from app.logic.study_tracker import StudyTracker
 from app.logic.study_stats import format_duration, goal_for_day
+from app.logic.playback_memory import (position_to_save, can_resume, reached_auto_complete,
+                                       RESUME_ALWAYS, RESUME_NEVER)
 
 # Widgets y Diálogos Propios
 
@@ -58,7 +60,7 @@ from app.gui.dialogs.export_dialog import ExportNotesDialog
 from app.gui.dialogs.library_dialog import LibraryDialog
 from app.gui.dialogs.course_settings_dialog import CourseSettingsDialog
 from app.gui.dialogs.study_dialog import StudyDialog
-from app.gui.dialogs.message_dialogs import show_info, ask_confirmation, show_course_info as show_course_info_dialog
+from app.gui.dialogs.message_dialogs import show_info, ask_confirmation, ask_resume, show_course_info as show_course_info_dialog
 from app.gui.exercise_actions import ExerciseActions, find_exercise_folder
 from app.gui.tree_manager import CourseTreeManager
 from app.gui.styles import apply_theme, slider_qss, title_color, time_label_color, link_color
@@ -108,8 +110,13 @@ class MainWindow(QMainWindow):
         self.study_save_timer.setInterval(STUDY_SAVE_MS)
         self.study_save_timer.timeout.connect(self.study_tracker.flush)
         self.study_save_timer.timeout.connect(self._on_study_time_saved)
+        self.study_save_timer.timeout.connect(self._save_position)
         self.study_save_timer.start()
         self.study_dialog = None
+
+        # Marcado automático como visto (Opciones): (activado, porcentaje). '_auto_complete_done' evita repetirlo en el mismo medio.
+        self.auto_complete = self.data_manager.get_auto_complete()
+        self._auto_complete_done = True
 
         self.player.set_volume(self.data_manager.get_setting("volume", DEFAULT_VOLUME))
         self.is_audio_mode = False
@@ -232,8 +239,9 @@ class MainWindow(QMainWindow):
     # Guarda la geometría de la ventana y la posición de los divisores (splitters) para que al abrirla de nuevo esté igual.
 
     def closeEvent(self, event):
-        # 0. No perder apuntes sin guardar, el tiempo de estudio ni el volumen elegido.
+        # 0. No perder apuntes sin guardar, el tiempo de estudio, el punto donde se dejó el medio ni el volumen elegido.
         self._save_notes_if_modified()
+        self._save_position()
         self.study_tracker.set_playing(False)
         self.study_tracker.flush(force=True)
         self.data_manager.set_setting("volume", self.player.get_volume())
@@ -335,6 +343,15 @@ class MainWindow(QMainWindow):
             if get_media_path(item.data(0, Qt.ItemDataRole.UserRole)) == current_path:
                 target = index + step
                 return items[target] if 0 <= target < len(items) else None
+        return None
+
+    # Ítem del árbol que corresponde a un archivo (o None).
+    def _media_item_for(self, path: str):
+        if not path:
+            return None
+        for item in self._media_items():
+            if get_media_path(item.data(0, Qt.ItemDataRole.UserRole)) == path:
+                return item
         return None
 
     # Selecciona un nodo en el árbol y lo reproduce.
@@ -653,7 +670,7 @@ class MainWindow(QMainWindow):
         self.btn_rewind = self._control_button(tr("Retroceder 5 segundos. (Flecha Izquierda)"), lambda: self.player.seek_relative(-5000))
         self.btn_play = self._control_button(tr("Reproducir / Pausar. (Barra espaciadora)"), self.player.toggle_play_pause)
         self.btn_play.setFixedWidth(46)
-        self.btn_stop = self._control_button(tr("Detener reproducción."), self.player.stop)
+        self.btn_stop = self._control_button(tr("Detener reproducción."), self.stop_playback)
         self.btn_forward = self._control_button(tr("Avanzar 5 segundos. (Flecha Derecha)"), lambda: self.player.seek_relative(5000))
         self.btn_next = self._control_button(tr("Reproducir el siguiente vídeo/audio. (Alt + Flecha Derecha)"), self.play_next)
         for btn in (self.btn_prev, self.btn_rewind, self.btn_play, self.btn_stop, self.btn_forward, self.btn_next):
@@ -739,6 +756,9 @@ class MainWindow(QMainWindow):
         self.notes_editor = NotesEditor()
         # 'txt_notes' apunta al área de edición interna (se usa para detectar el foco en los atajos).
         self.txt_notes = self.notes_editor.edit
+        # Marcas de tiempo: el editor pide el tiempo actual y, al pulsar una marca, el vídeo salta a ese punto.
+        self.notes_editor.set_time_provider(lambda: self.player.get_time() if self.current_media_info else -1)
+        self.notes_editor.time_link_activated.connect(self._seek_to_timestamp)
         notes_layout.addWidget(self.notes_editor)
 
         h_notes_btns = QHBoxLayout()
@@ -874,6 +894,7 @@ class MainWindow(QMainWindow):
 
             text = tr("<b>Duración:</b> {current} ({rate}) / {total}", current=current_str, rate=rate_str, total=total_str)
             self.lbl_time.setText(text)
+            self._check_auto_complete(current_ms, total_ms)
 
     # Mueve el slider de progreso automáticamente.
     def _on_player_position_changed(self, position):
@@ -887,6 +908,11 @@ class MainWindow(QMainWindow):
 
     # Lógica a ejecutar cuando termina un video.
     def _on_player_finished(self):
+        # 0. Al terminar: se da por visto (si está activado) y la próxima vez empezará desde el principio.
+        self._check_auto_complete(1, 1)
+        if self.current_media_info and self.course_path:
+            key = safe_relpath(get_media_path(self.current_media_info), self.course_path)
+            self.data_manager.set_media_position(self.course_path, key, 0)
 
         # 1. Modo Repetir.
         if getattr(self, 'repeat_enabled', False):
@@ -996,11 +1022,82 @@ class MainWindow(QMainWindow):
             self.btn_today.setText(tr("Hoy: {done} estudiados", done=format_duration(studied)))
             self.today_progress.setVisible(False)
 
+    # =================================================
+    #   CONTINUAR DONDE LO DEJÉ Y MARCADO AUTOMÁTICO
+    # =================================================
+
+    # Guarda el punto donde va el medio actual (cada STUDY_SAVE_MS, al cambiar de medio o de curso, al detener y al cerrar).
+    def _save_position(self):
+        if not self.current_media_info or not self.course_path:
+            return
+        position = self.player.get_time()
+        if position <= 0:
+            return  # Nada cargado, detenido o aún arrancando (VLC da 0 un instante): se conserva lo último guardado.
+        path = get_media_path(self.current_media_info)
+        if path:
+            length = self.player.get_length()
+            self.data_manager.set_media_position(self.course_path, safe_relpath(path, self.course_path),
+                                                 position_to_save(position, length), length)
+
+    def stop_playback(self):
+        self._save_position()
+        self.player.stop()
+
+    # Milisegundos desde los que empezar un medio con 'saved_ms' guardados, según Opciones (preguntar / siempre / nunca).
+    def _resume_start(self, saved_ms: int, is_audio: bool) -> int:
+        if not can_resume(saved_ms):
+            return 0
+        mode = self.data_manager.get_resume_mode()
+        if mode == RESUME_ALWAYS:
+            return saved_ms
+        if mode == RESUME_NEVER:
+            return 0
+        return saved_ms if self._ask_resume(saved_ms, is_audio) else 0
+
+    # Separado para poder sustituirlo en las pruebas automáticas.
+    def _ask_resume(self, saved_ms: int, is_audio: bool) -> bool:
+        return ask_resume(self, is_audio, format_ms_to_time(saved_ms))
+
+    # Marca el medio actual como visto al llegar al porcentaje elegido en Opciones (una vez por reproducción).
+    def _check_auto_complete(self, current_ms: int, total_ms: int):
+        enabled, percent = self.auto_complete
+        if not enabled or self._auto_complete_done or not self.current_media_info:
+            return
+        if reached_auto_complete(current_ms, total_ms, percent):
+            self._auto_complete_done = True
+            if not self.chk_completed.isChecked():
+                self.chk_completed.setChecked(True)
+
+    # Marca de tiempo de los apuntes: salta a ese punto del medio actual.
+    def _seek_to_timestamp(self, ms: int):
+        if self.current_media_info:
+            self.player.seek_to(ms)
+            self.videoWidget.setFocus()
+
+    # "Continuar" de la Biblioteca: reproduce el último medio del curso abierto (o el siguiente, si aquel ya se terminó).
+    def continue_course(self):
+        items = self._media_items()
+        if not items:
+            return
+        last = self.data_manager.get_last_media(self.course_path)
+        target = items[0]
+        if last:
+            for index, item in enumerate(items):
+                if safe_relpath(get_media_path(item.data(0, Qt.ItemDataRole.UserRole)), self.course_path) == last["rel_path"]:
+                    target = item
+                    finished = not last["position_ms"] and self.data_manager.is_video_completed(self.course_path, last["rel_path"])
+                    if finished and index + 1 < len(items):
+                        target = items[index + 1]
+                    break
+        self._play_item(target)
+
     def show_library(self):
         dlg = LibraryDialog(self, self.data_manager, self.course_path)
         accepted = dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_path
         if accepted:
             self._open_course(dlg.selected_path, force_audio=True if dlg.selected_is_audio else None)
+            if dlg.continue_requested:
+                self.continue_course()
         elif self.course_path:
             # Desde la biblioteca se pudo cambiar la configuración del curso abierto.
             self.course_config = CourseConfig.load(self.data_manager, self.course_path)
@@ -1016,6 +1113,7 @@ class MainWindow(QMainWindow):
 
     def _open_course(self, path: str, force_audio: Optional[bool] = None):
         self._save_notes_if_modified()
+        self._save_position()
 
         self.course_path = path
         self.course_config = CourseConfig.load(self.data_manager, path)
@@ -1141,15 +1239,20 @@ class MainWindow(QMainWindow):
             log.error("Archivo no encontrado: %s", raw_path)
             return
 
-        # Guardar los apuntes del medio anterior antes de cambiar (antes se perdían sin aviso).
+        # Guardar los apuntes y la posición del medio anterior antes de cambiar.
         self._save_notes_if_modified()
+        self._save_position()
         self.current_media_info = info
 
         file_path = os.path.normpath(raw_path)
         self.study_tracker.set_media(self.course_path, safe_relpath(file_path, self.course_path))
 
-        # 2. Cargar y reproducir.
-        self.player.load_media(file_path)
+        # 2. Cargar y reproducir (desde donde se dejó, si el usuario quiere continuar).
+        position_key = safe_relpath(raw_path, self.course_path)
+        start_ms = self._resume_start(self.data_manager.get_media_position(self.course_path, position_key),
+                                      info.get("type") == "audio")
+        self.data_manager.set_media_position(self.course_path, position_key, start_ms)  # También lo marca como último medio.
+        self.player.load_media(file_path, start_ms)
         self.player.play()
 
         # 3. Lógica de Títulos (USANDO HELPERS).
@@ -1192,6 +1295,7 @@ class MainWindow(QMainWindow):
         self.chk_completed.setEnabled(True)
         self.chk_completed.setChecked(is_done)
         self.chk_completed.blockSignals(False)
+        self._auto_complete_done = is_done
 
         # El editor acepta tanto HTML (apuntes nuevos) como texto plano (apuntes de versiones anteriores).
         notes = self.data_manager.get_notes(self.course_path, rel_path)
@@ -1237,9 +1341,11 @@ class MainWindow(QMainWindow):
         rel_path = safe_relpath(path, self.course_path)
         self.data_manager.set_video_completed(self.course_path, rel_path, checked)
         self._refresh_progress()
+        # Si el usuario lo cambia a mano, no se vuelve a marcar solo en esta reproducción.
+        self._auto_complete_done = True
 
         # Actualizar color en el árbol
-        current_item = self.tree.currentItem()
+        current_item = self._media_item_for(path) or self.tree.currentItem()
         if current_item:
             self.tree_manager.update_item_color(current_item)
 
@@ -1635,6 +1741,7 @@ class MainWindow(QMainWindow):
 
     def show_options(self):
         OptionsDialog(self, self.data_manager).exec()
+        self.auto_complete = self.data_manager.get_auto_complete()
         self._update_today_line()  # Al borrar los datos desde Opciones, el tiempo de hoy vuelve a 0.
 
     # --- LÓGICA DE BOTONES --- #

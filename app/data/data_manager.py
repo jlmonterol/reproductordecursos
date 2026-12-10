@@ -91,7 +91,22 @@ CREATE TABLE IF NOT EXISTS study_manual (
     created_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_manual_day ON study_manual(day);
+
+-- Dónde se dejó cada vídeo/audio ("continuar donde lo dejé"). position_ms = 0: desde el principio (o ya terminado).
+-- updated_at sirve también para saber cuál fue el último medio reproducido de cada curso.
+CREATE TABLE IF NOT EXISTS media_positions (
+    course_id   INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    rel_path    TEXT NOT NULL,
+    position_ms INTEGER NOT NULL DEFAULT 0,
+    length_ms   INTEGER NOT NULL DEFAULT 0,
+    updated_at  TEXT,
+    PRIMARY KEY (course_id, rel_path)
+);
 """
+
+# Ajustes de reproducción: qué hacer con un medio empezado ("ask", "always", "never") y marcado automático como visto.
+RESUME_MODE_SETTING = "resume_mode"
+AUTO_COMPLETE_SETTING = "auto_complete"   # {"enabled": bool, "percent": int}
 
 # Ajustes del calendario de estudio: metas en minutos por día de la semana (lunes..domingo) y fechas objetivo por curso.
 STUDY_GOALS_SETTING = "study_goals"
@@ -430,6 +445,61 @@ class DataManager:
         return {r["rel_path"] for r in self.conn.execute("SELECT rel_path FROM completed WHERE course_id = ?", (cid,))}
 
     # =================================================
+    # POSICIÓN DE REPRODUCCIÓN (CONTINUAR DONDE LO DEJÉ)
+    # =================================================
+
+    def set_media_position(self, course_path: str, rel_path: str, position_ms: int, length_ms: int = 0) -> None:
+        with self.conn:
+            cid = self._course_id(course_path, create=True)
+            self.conn.execute("""
+                INSERT INTO media_positions (course_id, rel_path, position_ms, length_ms, updated_at) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(course_id, rel_path) DO UPDATE SET
+                    position_ms = excluded.position_ms,
+                    length_ms = CASE WHEN excluded.length_ms > 0 THEN excluded.length_ms ELSE length_ms END,
+                    updated_at = excluded.updated_at
+            """, (cid, rel_path, int(position_ms), int(length_ms or 0), datetime.datetime.now().isoformat(timespec="milliseconds")))
+
+    # Milisegundos donde se dejó un medio (0 si no hay nada que continuar).
+    def get_media_position(self, course_path: str, rel_path: str) -> int:
+        cid = self._course_id(course_path)
+        if cid is None:
+            return 0
+        row = self.conn.execute("SELECT position_ms FROM media_positions WHERE course_id = ? AND rel_path = ?",
+                                (cid, rel_path)).fetchone()
+        return int(row["position_ms"]) if row else 0
+
+    # Último medio reproducido de un curso: {rel_path, position_ms, length_ms, updated_at} o None.
+    def get_last_media(self, course_path: str) -> Optional[Dict[str, Any]]:
+        cid = self._course_id(course_path)
+        if cid is None:
+            return None
+        row = self.conn.execute("SELECT rel_path, position_ms, length_ms, updated_at FROM media_positions "
+                                "WHERE course_id = ? ORDER BY updated_at DESC LIMIT 1", (cid,)).fetchone()
+        return dict(row) if row else None
+
+    def get_resume_mode(self) -> str:
+        mode = self.get_setting(RESUME_MODE_SETTING, "ask")
+        return mode if mode in ("ask", "always", "never") else "ask"
+
+    def set_resume_mode(self, mode: str) -> None:
+        self.set_setting(RESUME_MODE_SETTING, mode)
+
+    # (activado, porcentaje). Por defecto: activado al 90 %.
+    def get_auto_complete(self) -> tuple:
+        value = self.get_setting(AUTO_COMPLETE_SETTING, {})
+        if not isinstance(value, dict):
+            value = {}
+        percent = value.get("percent", 90)
+        try:
+            percent = max(50, min(100, int(percent)))
+        except (TypeError, ValueError):
+            percent = 90
+        return bool(value.get("enabled", True)), percent
+
+    def set_auto_complete(self, enabled: bool, percent: int) -> None:
+        self.set_setting(AUTO_COMPLETE_SETTING, {"enabled": bool(enabled), "percent": int(percent)})
+
+    # =================================================
     # GESTIÓN DE APUNTES (NOTES)
     # =================================================
 
@@ -625,6 +695,7 @@ class DataManager:
     def clear_all_history(self) -> None:
         with self.conn:
             self.conn.execute("DELETE FROM completed")
+            self.conn.execute("DELETE FROM media_positions")
 
     # Borra/limpia todo el historial de puntajes de evaluaciones.
     def clear_all_tests(self) -> None:
@@ -636,7 +707,7 @@ class DataManager:
         theme = self.get_theme()
         language = self.get_setting("language")
         with self.conn:
-            for table in ("study_manual", "study_log", "test_attempts", "notes", "completed", "courses", "settings"):
+            for table in ("media_positions", "study_manual", "study_log", "test_attempts", "notes", "completed", "courses", "settings"):
                 self.conn.execute(f"DELETE FROM {table}")
             self._put_setting("theme", theme)
             if language:

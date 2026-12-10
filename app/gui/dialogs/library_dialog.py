@@ -62,6 +62,8 @@ class LibraryDialog(QDialog):
         # Ruta del curso elegido (y si es de audio) cuando el diálogo se acepta.
         self.selected_path = ""
         self.selected_is_audio = False
+        # True si se eligió "Continuar" (abrir el curso y seguir con el último vídeo/audio).
+        self.continue_requested = False
 
         self.setWindowTitle(tr("Biblioteca de cursos"))
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
@@ -121,6 +123,9 @@ class LibraryDialog(QDialog):
         self.btn_remove = QPushButton(tr("Quitar"))
         self.btn_remove.setToolTip(tr("Quita el curso de la biblioteca. No borra archivos ni tu progreso."))
         self.btn_remove.clicked.connect(self._remove_selected)
+        self.btn_continue = QPushButton(tr("Continuar"))
+        self.btn_continue.setToolTip(tr("Abre el curso y sigue con el último vídeo/audio que reprodujiste."))
+        self.btn_continue.clicked.connect(self._continue_selected)
         self.btn_open = QPushButton(tr("Abrir"))
         self.btn_open.setDefault(True)
         self.btn_open.clicked.connect(self._open_selected)
@@ -130,9 +135,10 @@ class LibraryDialog(QDialog):
         for b in (btn_add_root, btn_add_course, self.btn_rescan, self.btn_settings, self.btn_remove):
             buttons.addWidget(b)
         buttons.addStretch()
+        buttons.addWidget(self.btn_continue)
         buttons.addWidget(self.btn_open)
         buttons.addWidget(btn_close)
-        for b in (btn_add_root, btn_add_course, self.btn_rescan, self.btn_settings, self.btn_remove, self.btn_open, btn_close):
+        for b in (btn_add_root, btn_add_course, self.btn_rescan, self.btn_settings, self.btn_remove, self.btn_continue, self.btn_open, btn_close):
             b.setCursor(Qt.CursorShape.PointingHandCursor)
         layout.addLayout(buttons)
 
@@ -213,6 +219,11 @@ class LibraryDialog(QDialog):
     def _update_buttons(self):
         course = self._selected_course()
         self.btn_open.setEnabled(bool(course and course["exists"]))
+        last = self.data_manager.get_last_media(course["path"]) if course and course["exists"] else None
+        self.btn_continue.setEnabled(bool(last))
+        self.btn_continue.setToolTip(
+            tr("Sigue con: {name}", name=os.path.splitext(os.path.basename(last["rel_path"]))[0]) if last
+            else tr("Abre el curso y sigue con el último vídeo/audio que reprodujiste."))
         self.btn_remove.setEnabled(course is not None)
         self.btn_settings.setEnabled(bool(course and course["exists"]))
 
@@ -227,6 +238,10 @@ class LibraryDialog(QDialog):
         self.selected_path = course["path"]
         self.selected_is_audio = course["is_audio"]
         self.accept()
+
+    def _continue_selected(self):
+        self.continue_requested = True
+        self._open_selected()
 
     def _configure_selected(self):
         course = self._selected_course()

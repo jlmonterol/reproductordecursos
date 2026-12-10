@@ -69,6 +69,7 @@ class PlayerController(QObject):
         # Volumen deseado (0-100). VLC devuelve -1 en audio_get_volume() mientras no hay audio sonando y puede ignorar audio_set_volume() hasta que arranca la salida de audio; por eso guardamos aquí el valor elegido y lo reaplicamos en _update_state.
         self._volume = DEFAULT_VOLUME
         self._muted = False
+        self._current_path = ""
 
         # Reproductor secundario para efectos de sonido cortos (ej: bip del Pomodoro).
         # Se mantiene como atributo para que el recolector de basura no lo destruya a mitad del sonido.
@@ -98,10 +99,14 @@ class PlayerController(QObject):
     # Prepara un archivo de video o audio para ser reproducido.
     # Reinicia los estados internos de finalización.
     
-    def load_media(self, file_path: str):
+    # 'start_ms' > 0: empieza en ese punto (continuar donde se dejó o saltar a una marca de tiempo).
+    def load_media(self, file_path: str, start_ms: int = 0):
         """Carga un archivo de video/audio."""
         media = self._instance.media_new(file_path)
+        if start_ms and start_ms > 0:
+            media.add_option(f"start-time={start_ms / 1000:.3f}")
         self._player.set_media(media)
+        self._current_path = file_path
         self._is_finished_emitted = False
         
     # ===================================================================
@@ -166,6 +171,27 @@ class PlayerController(QObject):
         new_time = max(0, current + offset_ms)
         self._player.set_time(new_time)
         
+    # Tiempo actual y duración en milisegundos (-1 / 0 si no hay nada cargado o VLC aún no lo sabe).
+    def get_time(self) -> int:
+        return self._player.get_time() if self._player.get_media() else -1
+
+    def get_length(self) -> int:
+        return max(0, self._player.get_length()) if self._player.get_media() else 0
+
+    # Salta a un punto exacto (marcas de tiempo de los apuntes). Si el medio estaba detenido o terminado,
+    # se vuelve a cargar empezando en ese punto (set_time no funciona sin reproducción en curso).
+    def seek_to(self, ms: int):
+        if not self._player.get_media():
+            return
+        state = self._player.get_state()
+        if state in (vlc.State.Playing, vlc.State.Paused):
+            self._player.set_time(max(0, int(ms)))
+            if state == vlc.State.Paused:
+                self.play()
+        elif self._current_path:
+            self.load_media(self._current_path, max(0, int(ms)))
+            self.play()
+
     # Ajusta el volumen del audio (0-100) (Nota: VLC permite valores mayores a 100, aquí se limita).
     def set_volume(self, volume: int):
         self._volume = max(0, min(100, int(volume)))
