@@ -12,6 +12,7 @@ teclado (atajos) y la disposición general.
 # =================================================
 
 import os
+import sys
 import datetime
 import logging
 from typing import Optional
@@ -25,7 +26,7 @@ from PyQt6.QtWidgets import (
     QTextBrowser, QScrollArea, QFileDialog, QMessageBox,
     QApplication, QSizePolicy, QDialog, QTabWidget
 )
-from PyQt6.QtCore import Qt, QSize, QEvent, QTimer, QUrl, QByteArray
+from PyQt6.QtCore import Qt, QSize, QEvent, QTimer, QUrl, QByteArray, QProcess
 from PyQt6.QtGui import QIcon, QDesktopServices, QKeySequence, QShortcut, QCursor
 
 # Importaciones de NUESTRA arquitectura
@@ -239,6 +240,11 @@ class MainWindow(QMainWindow):
     # Guarda la geometría de la ventana y la posición de los divisores (splitters) para que al abrirla de nuevo esté igual.
 
     def closeEvent(self, event):
+        # Tras importar una copia no se guarda nada: los datos de esta sesión ya no corresponden.
+        if getattr(self, "_data_replaced", False):
+            super().closeEvent(event)
+            return
+
         # 0. No perder apuntes sin guardar, el tiempo de estudio, el punto donde se dejó el medio ni el volumen elegido.
         self._save_notes_if_modified()
         self._save_position()
@@ -1023,6 +1029,27 @@ class MainWindow(QMainWindow):
             self.today_progress.setVisible(False)
 
     # =================================================
+    #   REINICIO TRAS IMPORTAR DATOS
+    # =================================================
+
+    # Los datos ya se sustituyeron en la base de datos: se para todo lo que podría escribir datos viejos,
+    # se lanza de nuevo la aplicación (el .exe o "python main.py") y se cierra esta.
+    def _restart_after_import(self):
+        self._data_replaced = True
+        self.study_save_timer.stop()
+        self.study_tracker.discard()
+        self.player.stop()
+        self._launch_new_instance()
+        QApplication.quit()
+
+    # Separado para poder sustituirlo en las pruebas automáticas.
+    def _launch_new_instance(self):
+        if getattr(sys, "frozen", False):
+            QProcess.startDetached(sys.executable, sys.argv[1:])
+        else:
+            QProcess.startDetached(sys.executable, [os.path.abspath(sys.argv[0])] + sys.argv[1:])
+
+    # =================================================
     #   CONTINUAR DONDE LO DEJÉ Y MARCADO AUTOMÁTICO
     # =================================================
 
@@ -1740,7 +1767,15 @@ class MainWindow(QMainWindow):
         AboutDialog(self, self.dark_mode).exec()
 
     def show_options(self):
-        OptionsDialog(self, self.data_manager).exec()
+        # Antes de abrir Opciones se guarda todo lo pendiente (así una copia exportada incluye lo último).
+        self._save_notes_if_modified()
+        self._save_position()
+        self.study_tracker.flush(force=True)
+        dlg = OptionsDialog(self, self.data_manager)
+        dlg.exec()
+        if dlg.restart_required:
+            self._restart_after_import()
+            return
         self.auto_complete = self.data_manager.get_auto_complete()
         self._update_today_line()  # Al borrar los datos desde Opciones, el tiempo de hoy vuelve a 0.
 

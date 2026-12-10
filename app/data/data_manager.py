@@ -683,6 +683,30 @@ class DataManager:
         self.set_setting(COURSE_TARGETS_SETTING, targets)
 
     # =================================================
+    # COPIA DE SEGURIDAD (INSTANTÁNEA Y RESTAURACIÓN)
+    # =================================================
+
+    # Escribe en 'dest_path' una copia consistente de la base de datos (aunque la aplicación la esté usando).
+    def snapshot_to(self, dest_path: str) -> None:
+        dest = sqlite3.connect(dest_path)
+        try:
+            self.conn.backup(dest)
+        finally:
+            dest.close()
+
+    # Sustituye TODOS los datos actuales por los de otra base de datos (una copia ya extraída y reasignada).
+    # Antes se completan las tablas que falten (copias de versiones anteriores).
+    def restore_from(self, source_db: str) -> None:
+        src = sqlite3.connect(source_db)
+        try:
+            with src:
+                src.executescript(_SCHEMA)
+                src.execute("PRAGMA user_version = %d" % SCHEMA_VERSION)
+            src.backup(self.conn)
+        finally:
+            src.close()
+
+    # =================================================
     # GESTIÓN DE DATOS (RESET Y LIMPIEZA)
     # =================================================
 

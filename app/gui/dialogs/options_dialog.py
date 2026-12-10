@@ -14,6 +14,8 @@ from PyQt6.QtCore import Qt  # type: ignore[reportMissingImports]
 from app.data.data_manager import DataManager
 from app.utils.i18n import tr, LANGUAGES, DEFAULT_LANGUAGE, current_language
 from app.logic.playback_memory import RESUME_ASK, RESUME_ALWAYS, RESUME_NEVER
+from app.gui.dialogs.backup_dialog import export_user_data, import_user_data
+from app.gui.dialogs.message_dialogs import show_info
 
 # =================================================
 # CLASE OPTIONSDIALOG (CONFIGURACIÓN)
@@ -36,6 +38,8 @@ class OptionsDialog(QDialog):
         super().__init__(parent)
         self.data_manager = data_manager
         self.dark_mode = (self.data_manager.get_theme() == "dark")
+        # True si se importaron datos: la ventana principal debe reiniciar la aplicación para cargarlos.
+        self.restart_required = False
         self.setup_ui()
 
     # =================================================
@@ -177,6 +181,28 @@ class OptionsDialog(QDialog):
 
         layout.addWidget(work_group)
 
+        # --- COPIA DE SEGURIDAD Y TRASLADO --- #
+
+        backup_group = QFrame()
+        backup_group.setFrameShape(QFrame.Shape.StyledPanel)
+        backup_layout = QVBoxLayout(backup_group)
+        lbl_backup = QLabel(tr("Copia de seguridad y traslado a otro equipo:"))
+        lbl_backup.setStyleSheet("font-weight: bold;")
+        backup_layout.addWidget(lbl_backup)
+        row_backup = QHBoxLayout()
+        btn_export = QPushButton(tr("Exportar mis datos..."))
+        btn_export.setToolTip(tr("Guarda en un archivo tu progreso, apuntes, tests, tiempo de estudio, metas, "
+                                 "biblioteca y configuración."))
+        btn_export.clicked.connect(lambda: export_user_data(self, self.data_manager))
+        btn_import = QPushButton(tr("Importar datos..."))
+        btn_import.setToolTip(tr("Carga una copia (por ejemplo, de otro equipo). Reemplaza los datos actuales."))
+        btn_import.clicked.connect(self._import_data)
+        for b in (btn_export, btn_import):
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            row_backup.addWidget(b)
+        backup_layout.addLayout(row_backup)
+        layout.addWidget(backup_group)
+
         # --- SECCIÓN DE BORRADO --- #
 
         danger_group = QFrame()
@@ -225,6 +251,17 @@ class OptionsDialog(QDialog):
     # =================================================
     # AUXILIAR BOTÓN PELIGRO (ADD_DANGER_BUTTON)
     # =================================================
+
+    # Tras importar se avisa y se pide a la ventana principal que reinicie la aplicación.
+    def _import_data(self):
+        dlg = import_user_data(self, self.data_manager)
+        if dlg is None:
+            return
+        show_info(self, tr("Importar datos"),
+                  tr("Datos importados correctamente.\n\nTus datos anteriores se guardaron en:\n{path}\n\n"
+                     "La aplicación se reiniciará para cargarlos.", path=dlg.safety_copy))
+        self.restart_required = True
+        self.accept()
 
     def _save_auto_complete(self, *_):
         self.spin_auto_complete.setEnabled(self.chk_auto_complete.isChecked())

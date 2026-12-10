@@ -54,6 +54,12 @@ class StudyTracker:
             self._accumulate(now)
             self._since = None
 
+    # Olvida el medio y lo pendiente sin guardarlo (tras importar una copia, los datos viejos no deben escribirse).
+    def discard(self):
+        self._key = None
+        self._since = None
+        self._pending = 0.0
+
     # Guarda lo acumulado. 'force' guarda aunque sea menos de MIN_SAVE_SECONDS (al cambiar de medio o cerrar).
     def flush(self, force: bool = False):
         self._accumulate(self._clock())
