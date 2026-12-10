@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt, QUrl, pyqtSignal, QMimeData
 from PyQt6.QtGui import (
-    QTextCharFormat, QTextCursor, QTextListFormat, QFont, QColor, QPixmap, QIcon,
+    QTextCharFormat, QTextCursor, QTextListFormat, QTextFormat, QFont, QColor, QPixmap, QIcon,
     QDesktopServices, QKeySequence, QShortcut, QPalette, QAction
 )
 
@@ -171,6 +171,37 @@ class RichNotesEdit(QTextEdit):
                     fmt = QTextCharFormat()
                     fmt.setForeground(color)
                     cursor.mergeCharFormat(fmt)
+                it += 1
+            block = block.next()
+        cursor.endEditBlock()
+        doc.setModified(was_modified)
+        doc.blockSignals(doc_blocked)
+        self.blockSignals(edit_blocked)
+
+    # Quita el color "fijo" negro o blanco del texto normal (sin enlace ni resaltado) para que use el del tema actual.
+    # Las marcas de tiempo de versiones anteriores dejaban ese color en el texto escrito después de ellas.
+    # No cuenta como modificación del apunte.
+    def repair_theme_text_colors(self):
+        doc = self.document()
+        was_modified = doc.isModified()
+        edit_blocked = self.blockSignals(True)
+        doc_blocked = doc.blockSignals(True)
+        baked = (QColor("#000000"), QColor("#ffffff"))
+        cursor = QTextCursor(doc)
+        cursor.beginEditBlock()
+        block = doc.begin()
+        while block.isValid():
+            it = block.begin()
+            while not it.atEnd():
+                frag = it.fragment()
+                fmt = frag.charFormat() if frag.isValid() else None
+                if (fmt is not None and not fmt.isAnchor() and fmt.hasProperty(QTextFormat.Property.ForegroundBrush)
+                        and fmt.background().style() == Qt.BrushStyle.NoBrush and fmt.foreground().color() in baked):
+                    cursor.setPosition(frag.position())
+                    cursor.setPosition(frag.position() + frag.length(), QTextCursor.MoveMode.KeepAnchor)
+                    clean = QTextCharFormat(fmt)
+                    clean.clearForeground()
+                    cursor.setCharFormat(clean)
                 it += 1
             block = block.next()
         cursor.endEditBlock()
@@ -419,9 +450,9 @@ class NotesEditor(QWidget):
         self.btn_highlight.setMenu(self._build_color_menu(HIGHLIGHT_COLORS, self.set_highlight,
                                                           tr("Sin resaltado"), self.clear_highlight))
 
-        self.btn_bullets = self._tool_button(tr("• Lista"), tr("Lista con viñetas"), self.toggle_bullets, True)
-        self.btn_numbers = self._tool_button(tr("1. Lista"), tr("Lista numerada"), self.toggle_numbers, True)
-        self.btn_link = self._tool_button(tr("Enlace"), tr("Insertar o editar enlace (Ctrl+K)"), lambda: self.edit.edit_link())
+        self.btn_bullets = self._tool_button(tr("• Viñetas"), tr("Lista con viñetas"), self.toggle_bullets, True)
+        self.btn_numbers = self._tool_button(tr("1. Enumeración"), tr("Lista numerada"), self.toggle_numbers, True)
+        self.btn_link = self._tool_button(tr("Enlace/Hipervínculo"), tr("Insertar o editar enlace (Ctrl+K)"), lambda: self.edit.edit_link())
         self.btn_clear = self._tool_button(tr("Quitar formato"), tr("Quitar el formato del texto seleccionado"), self.clear_format)
         self.btn_timestamp = self._tool_button(tr("⏱ Marca de tiempo"),
                                                tr("Inserta el minuto actual del vídeo/audio; con Ctrl + clic sobre la marca, "
@@ -452,7 +483,10 @@ class NotesEditor(QWidget):
         plain.setAnchor(False)
         plain.setAnchorHref("")
         plain.setFontUnderline(False)
-        plain.setForeground(self.edit.palette().color(QPalette.ColorRole.Text))
+        # Sin color fijo: el texto que siga usa el color del tema (antes se fijaba el del tema actual y,
+        # al cambiar de tema, quedaba negro sobre fondo oscuro o blanco sobre fondo claro).
+        if plain.isAnchor() or plain.foreground().color() == self.edit._link_color():
+            plain.clearForeground()
         cursor.insertText(time_label(ms), self.edit._anchor_format(time_href(ms)))
         cursor.insertText(" ", plain)
         self.edit.setTextCursor(cursor)
@@ -601,6 +635,7 @@ class NotesEditor(QWidget):
         else:
             self.edit.clear()
         self.edit.recolor_links()
+        self.edit.repair_theme_text_colors()
         self.edit.setCurrentCharFormat(QTextCharFormat())
         self.edit.blockSignals(False)
         # Cargar un apunte no debe poder deshacerse (Ctrl+Z dejaría el editor vacío) ni cuenta como cambio.
@@ -616,6 +651,7 @@ class NotesEditor(QWidget):
     # Llamado al cambiar de tema: actualiza el color de los enlaces del apunte abierto.
     def refresh_theme(self):
         self.edit.recolor_links()
+        self.edit.repair_theme_text_colors()
 
     def is_modified(self) -> bool:
         return self.edit.document().isModified()
