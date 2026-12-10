@@ -21,7 +21,7 @@ import logging
 import datetime
 import sqlite3
 
-from typing import Dict, List, Any, Optional, Set
+from typing import Dict, List, Any, Optional, Set, Tuple
 from app.config import DATA_FILE_NAME, DB_FILE_NAME, DEFAULT_THEME
 from app.utils.paths import get_app_data_dir
 
@@ -527,6 +527,18 @@ class DataManager:
             return {}
         return {r["rel_path"]: r["content"]
                 for r in self.conn.execute("SELECT rel_path, content FROM notes WHERE course_id = ?", (cid,))}
+
+    # Datos de un curso para la búsqueda: ({ruta_relativa: fecha_visto}, {ruta_relativa: (apunte, fecha_modificación)}).
+    # Las fechas son ISO ("AAAA-MM-DDTHH:MM:SS") o "" si no se conocen (datos migrados de versiones anteriores).
+    def get_search_data(self, course_path: str) -> Tuple[Dict[str, str], Dict[str, Tuple[str, str]]]:
+        cid = self._course_id(course_path)
+        if cid is None:
+            return {}, {}
+        completed = {r["rel_path"]: r["completed_at"] or ""
+                     for r in self.conn.execute("SELECT rel_path, completed_at FROM completed WHERE course_id = ?", (cid,))}
+        notes = {r["rel_path"]: (r["content"], r["updated_at"] or "")
+                 for r in self.conn.execute("SELECT rel_path, content, updated_at FROM notes WHERE course_id = ?", (cid,))}
+        return completed, notes
 
     # Devuelve {ruta_curso: {ruta_relativa: apunte}} de todos los cursos (para exportar).
     def get_all_notes(self) -> Dict[str, Dict[str, str]]:

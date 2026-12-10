@@ -24,10 +24,10 @@ from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter,
     QTreeWidget, QTreeWidgetItemIterator, QLabel, QPushButton, QSlider, QFrame, QCheckBox, QProgressBar,
     QTextBrowser, QScrollArea, QFileDialog, QMessageBox,
-    QApplication, QSizePolicy, QDialog, QTabWidget
+    QApplication, QSizePolicy, QDialog, QTabWidget, QAbstractItemView
 )
 from PyQt6.QtCore import Qt, QSize, QEvent, QTimer, QUrl, QByteArray, QProcess
-from PyQt6.QtGui import QIcon, QDesktopServices, QKeySequence, QShortcut, QCursor
+from PyQt6.QtGui import QIcon, QDesktopServices, QKeySequence, QShortcut, QCursor, QTextCursor
 
 # Importaciones de NUESTRA arquitectura
 
@@ -61,6 +61,7 @@ from app.gui.dialogs.export_dialog import ExportNotesDialog
 from app.gui.dialogs.library_dialog import LibraryDialog
 from app.gui.dialogs.course_settings_dialog import CourseSettingsDialog
 from app.gui.dialogs.study_dialog import StudyDialog
+from app.gui.dialogs.search_dialog import SearchDialog
 from app.gui.dialogs.message_dialogs import show_info, ask_confirmation, ask_resume, show_course_info as show_course_info_dialog
 from app.gui.exercise_actions import ExerciseActions, find_exercise_folder
 from app.gui.tree_manager import CourseTreeManager
@@ -114,6 +115,8 @@ class MainWindow(QMainWindow):
         self.study_save_timer.timeout.connect(self._save_position)
         self.study_save_timer.start()
         self.study_dialog = None
+        self.search_dialog = None   # Ventana Buscar (no modal; se crea al abrirla por primera vez).
+        self._forced_start_ms = None  # Si no es None, el próximo medio empieza aquí sin preguntar (resultados de búsqueda).
 
         # Marcado automático como visto (Opciones): (activado, porcentaje). '_auto_complete_done' evita repetirlo en el mismo medio.
         self.auto_complete = self.data_manager.get_auto_complete()
@@ -412,6 +415,11 @@ class MainWindow(QMainWindow):
         self.btn_study.setToolTip(tr("Calendario, estadísticas y planificación de tu tiempo de estudio. (Alt + L)"))
         self.btn_study.clicked.connect(self.show_study)
 
+        self.btn_search = QPushButton(tr("Buscar"))
+        self.btn_search.setToolTip(tr("Buscar en nombres de vídeos/audios, secciones, apuntes y descripciones del curso "
+                                      "actual o de toda la biblioteca. (Ctrl + F)"))
+        self.btn_search.clicked.connect(self.show_search)
+
         self.btn_options = QPushButton(tr("Opciones"))
         self.btn_options.setToolTip(tr("Opciones y configuración del reproductor. (Alt + O)"))
         self.btn_options.clicked.connect(self.show_options)
@@ -422,8 +430,9 @@ class MainWindow(QMainWindow):
         row1.addWidget(self.btn_study)
         left_layout.addLayout(row1)
 
-        # Fila 2 Botones (Opciones, Pomodoro, Tema y Acerca de)
+        # Fila 2 Botones (Buscar, Opciones, Pomodoro, Tema y Acerca de)
         row2 = QHBoxLayout()
+        row2.addWidget(self.btn_search)
         self.btn_pomodoro = QPushButton(tr("Pomodoro"))
         self.btn_pomodoro.setToolTip(tr("Iniciar temporizador Pomodoro para sesiones de estudio. (Alt + P)"))
         self.btn_pomodoro.clicked.connect(self.show_pomodoro)
@@ -1029,6 +1038,94 @@ class MainWindow(QMainWindow):
             self.today_progress.setVisible(False)
 
     # =================================================
+    #   BUSCAR (NOMBRES, SECCIONES, APUNTES Y DESCRIPCIONES)
+    # =================================================
+
+    # Abre la ventana Buscar (no modal). Antes se guardan los apuntes pendientes para que la búsqueda los vea.
+    def show_search(self):
+        self._save_notes_if_modified()
+        if self.search_dialog is None:
+            self.search_dialog = SearchDialog(self, self.data_manager, self._search_context)
+            self.search_dialog.result_activated.connect(self.open_search_result)
+        self.search_dialog.show_and_focus()
+
+    # Estado actual para la ventana Buscar: curso abierto y medio en reproducción.
+    def _search_context(self) -> dict:
+        self._save_notes_if_modified()
+        media = get_media_path(self.current_media_info)
+        return {
+            "course_path": self.course_path or "",
+            "course_name": os.path.basename(self.course_path.rstrip("\\/")) if self.course_path else "",
+            "is_audio": self.is_audio_mode,
+            "media_rel": safe_relpath(media, self.course_path) if media and self.course_path else "",
+        }
+
+    @staticmethod
+    def _same_path(a: str, b: str) -> bool:
+        return bool(a and b) and os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+
+    # Abre un resultado de la búsqueda: el curso (si es otro), el vídeo/audio y, si lo hay, el minuto de la marca de tiempo.
+    def open_search_result(self, result):
+        if not result.available or not os.path.isdir(result.course_path):
+            show_info(self, tr("Buscar"), tr("Ese vídeo/audio o curso no está disponible en este equipo."))
+            return
+        if not self._same_path(self.course_path, result.course_path):
+            self._open_course(result.course_path, force_audio=True if result.is_audio else None)
+
+        if result.kind == "course_info":
+            self.show_course_info()
+            return
+        if result.kind == "section":
+            self._select_section(result.rel_path)
+            return
+
+        item = next((i for i in self._media_items()
+                     if self._same_path(get_media_path(i.data(0, Qt.ItemDataRole.UserRole)), result.full_path)), None)
+        if item is None:
+            show_info(self, tr("Buscar"), tr("No se encontró ese vídeo/audio en el curso."))
+            return
+        is_current = self._same_path(get_media_path(self.current_media_info), result.full_path)
+        if result.time_ms is not None and is_current:
+            self.player.seek_to(result.time_ms)
+        elif result.time_ms is not None or not is_current:
+            self._forced_start_ms = result.time_ms
+            self._play_item(item)
+        self.tree.setCurrentItem(item)
+        self.tree.scrollToItem(item)
+
+        # Resalta la coincidencia en el apunte o en la descripción.
+        if result.match_start >= 0 and result.match_length > 0:
+            found = result.snippet[result.match_start:result.match_start + result.match_length]
+            target = {"notes": self.notes_editor.edit, "description": self.txt_desc}.get(result.kind)
+            if target is not None:
+                target.moveCursor(QTextCursor.MoveOperation.Start)
+                target.find(found)
+        self.raise_()
+        self.activateWindow()
+
+    # Selecciona y despliega en el árbol la sección (capítulo o carpeta) indicada por su ruta relativa.
+    def _select_section(self, rel_path: str):
+        section_dir = os.path.normcase(os.path.normpath(os.path.join(self.course_path, rel_path)))
+        depth = len(os.path.normpath(rel_path).split(os.sep)) + (1 if self.is_audio_mode else 0)
+        for item in self._media_items():
+            path = os.path.normcase(os.path.normpath(get_media_path(item.data(0, Qt.ItemDataRole.UserRole))))
+            if not path.startswith(section_dir + os.sep):
+                continue
+            chain, node = [], item.parent()
+            while node is not None:
+                chain.insert(0, node)
+                node = node.parent()
+            if len(chain) >= depth:
+                target = chain[depth - 1]
+                self.tree.setCurrentItem(target)
+                target.setExpanded(True)
+                self.tree.scrollToItem(target, QAbstractItemView.ScrollHint.PositionAtTop)
+                self.tree.setFocus()
+                self.raise_()
+                self.activateWindow()
+            return
+
+    # =================================================
     #   REINICIO TRAS IMPORTAR DATOS
     # =================================================
 
@@ -1276,8 +1373,12 @@ class MainWindow(QMainWindow):
 
         # 2. Cargar y reproducir (desde donde se dejó, si el usuario quiere continuar).
         position_key = safe_relpath(raw_path, self.course_path)
-        start_ms = self._resume_start(self.data_manager.get_media_position(self.course_path, position_key),
-                                      info.get("type") == "audio")
+        forced, self._forced_start_ms = self._forced_start_ms, None
+        if forced is not None:
+            start_ms = forced
+        else:
+            start_ms = self._resume_start(self.data_manager.get_media_position(self.course_path, position_key),
+                                          info.get("type") == "audio")
         self.data_manager.set_media_position(self.course_path, position_key, start_ms)  # También lo marca como último medio.
         self.player.load_media(file_path, start_ms)
         self.player.play()
@@ -1608,6 +1709,7 @@ class MainWindow(QMainWindow):
             # Panel Izquierdo
             self.btn_library: "library",
             self.btn_study: "calendar",
+            self.btn_search: "search",
             self.btn_open_course: "folder",
             self.btn_open_audio: "music",
             self.btn_options: "settings",
@@ -1980,6 +2082,9 @@ class MainWindow(QMainWindow):
 
         # Alt + B: Biblioteca de cursos
         QShortcut(QKeySequence("Alt+B"), self).activated.connect(self.show_library)
+
+        # Ctrl + F: Buscar (en el curso actual o en toda la biblioteca)
+        QShortcut(QKeySequence("Ctrl+F"), self).activated.connect(self.show_search)
 
         # Alt + L: Estudio (calendario, estadísticas y planificación)
         QShortcut(QKeySequence("Alt+L"), self).activated.connect(self.show_study)
