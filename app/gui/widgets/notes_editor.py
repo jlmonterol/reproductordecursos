@@ -102,7 +102,19 @@ class RichNotesEdit(QTextEdit):
         self.setAcceptRichText(True)
         self.setMouseTracking(True)
         self.viewport().setMouseTracking(True)
-        self.setPlaceholderText(tr("Escribe aquí tus apuntes. Las direcciones web se convierten en enlaces (Ctrl + clic para abrirlos). Ctrl+T inserta el minuto actual del vídeo."))
+        self._placeholder = tr("Escribe aquí tus apuntes. Las direcciones web se convierten en enlaces (Ctrl + clic para abrirlos). Ctrl+T inserta el minuto actual del vídeo.")
+        self.setPlaceholderText(self._placeholder)
+        # Qt muestra el texto de ayuda mientras no haya texto, aunque ya haya una viñeta o un número vacíos: se oculta entonces.
+        self.document().contentsChanged.connect(self._update_placeholder)
+        self.cursorPositionChanged.connect(self._update_placeholder)
+
+    # Texto de ayuda solo con el apunte vacío de verdad (sin listas ni párrafos).
+    def _update_placeholder(self):
+        doc = self.document()
+        show = doc.isEmpty() and doc.blockCount() == 1 and doc.firstBlock().textList() is None
+        wanted = self._placeholder if show else ""
+        if self.placeholderText() != wanted:
+            self.setPlaceholderText(wanted)
 
     # --- Color de enlace según el tema actual --- #
 
