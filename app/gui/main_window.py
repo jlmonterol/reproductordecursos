@@ -1193,6 +1193,10 @@ class MainWindow(QMainWindow):
     # Separado para poder sustituirlo en las pruebas automáticas.
     def _launch_new_instance(self):
         if getattr(sys, "frozen", False):
+            # En el .exe de un solo archivo, la nueva instancia heredaba la carpeta temporal (_MEI...) de esta, que
+            # se borra al cerrarla: se perdían los iconos y las imágenes y salía el aviso "Failed to remove temporary
+            # directory". Con esta variable, PyInstaller le da a la nueva instancia su propia carpeta.
+            os.environ["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
             QProcess.startDetached(sys.executable, sys.argv[1:])
         else:
             QProcess.startDetached(sys.executable, [os.path.abspath(sys.argv[0])] + sys.argv[1:])
