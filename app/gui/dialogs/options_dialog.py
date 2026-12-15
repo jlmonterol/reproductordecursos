@@ -16,6 +16,9 @@ from app.utils.i18n import tr, LANGUAGES, DEFAULT_LANGUAGE, current_language
 from app.logic.playback_memory import RESUME_ASK, RESUME_ALWAYS, RESUME_NEVER
 from app.gui.dialogs.backup_dialog import export_user_data, import_user_data
 from app.gui.dialogs.message_dialogs import show_info
+from app.gui.dialogs.app_picker_dialog import AppPickerDialog
+from app.logic import app_catalog
+from app.logic.course_config import app_display_name
 
 # =================================================
 # CLASE OPTIONSDIALOG (CONFIGURACIÓN)
@@ -150,8 +153,7 @@ class OptionsDialog(QDialog):
 
         hbox_ide = QHBoxLayout()
         self.txt_ide = QLabel()
-        current_ide = self.data_manager.get_ide_path()
-        self.txt_ide.setText(current_ide if current_ide else tr("No definida"))
+        self._show_ide(self.data_manager.get_ide_path())
 
         base_txt_style = "border: 1px solid #777; padding: 4px;"
         if not self.dark_mode:
@@ -163,6 +165,12 @@ class OptionsDialog(QDialog):
         btn_select_ide.clicked.connect(self.select_ide_path)
 
         hbox_ide.addWidget(self.txt_ide, 1)
+        if app_catalog.is_supported():
+            btn_search_ide = QPushButton(tr("Buscar aplicación..."))
+            btn_search_ide.setToolTip(tr("Elegir de la lista de aplicaciones instaladas (con nombre e icono)."))
+            btn_search_ide.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_search_ide.clicked.connect(self.search_ide_app)
+            hbox_ide.addWidget(btn_search_ide)
         hbox_ide.addWidget(btn_select_ide)
         ide_layout.addLayout(hbox_ide)
         layout.addWidget(ide_group)
@@ -208,7 +216,7 @@ class OptionsDialog(QDialog):
         backup_layout.addWidget(lbl_backup)
         row_backup = QHBoxLayout()
         btn_export = QPushButton(tr("Exportar mis datos..."))
-        btn_export.setToolTip(tr("Guarda en un archivo tu progreso, apuntes, tests, tiempo de estudio, metas, "
+        btn_export.setToolTip(tr("Guarda en un archivo tu progreso, apuntes, cuestionarios, tiempo de estudio, metas, "
                                  "biblioteca y configuración."))
         btn_export.clicked.connect(lambda: export_user_data(self, self.data_manager))
         btn_import = QPushButton(tr("Importar datos..."))
@@ -235,7 +243,7 @@ class OptionsDialog(QDialog):
         # Botones
         self.add_danger_button(tr("Eliminar todos los apuntes"), self.confirm_del_notes, danger_layout)
         self.add_danger_button(tr("Eliminar historial de visualización"), self.confirm_del_history, danger_layout)
-        self.add_danger_button(tr("Eliminar historial de evaluaciones"), self.confirm_del_tests, danger_layout)
+        self.add_danger_button(tr("Eliminar historial de Cuestionarios/Evaluaciones"), self.confirm_del_tests, danger_layout)
 
         btn_reset = self.add_danger_button(tr("Restablecer todos los datos"), self.confirm_reset_all, danger_layout)
         btn_reset.setStyleSheet("color: red; font-weight: bold;")
@@ -304,7 +312,26 @@ class OptionsDialog(QDialog):
         path, _ = QFileDialog.getOpenFileName(self, tr("Seleccionar aplicación"), "", filtro)
         if path:
             self.data_manager.set_ide_path(path)
-            self.txt_ide.setText(path)
+            self._show_ide(path)
+
+    # Elige la aplicación de la lista de aplicaciones instaladas.
+    def search_ide_app(self):
+        dlg = AppPickerDialog(self, self.data_manager.get_ide_path())
+        if dlg.exec() and dlg.selected_reference:
+            self.data_manager.set_ide_path(dlg.selected_reference)
+            self._show_ide(dlg.selected_reference)
+
+    # Muestra la aplicación: su nombre si se eligió de la lista; si no, la ruta del ejecutable.
+    def _show_ide(self, value: str):
+        if not value:
+            self.txt_ide.setText(tr("No definida"))
+            self.txt_ide.setToolTip("")
+        elif app_catalog.is_catalog_reference(value):
+            self.txt_ide.setText(app_display_name(value))
+            self.txt_ide.setToolTip(value)
+        else:
+            self.txt_ide.setText(value)
+            self.txt_ide.setToolTip(value)
 
     # ==========================================================
     # SELECCIÓN DE DIRECTORIO DE TRABAJO (SELECT_WORK_PATH)
@@ -350,7 +377,7 @@ class OptionsDialog(QDialog):
             QMessageBox.information(self, tr("Éxito"), tr("Historial eliminado."))
 
     def confirm_del_tests(self):
-        if self._confirm(tr("Eliminar Tests"), tr("¿Borrar historial de evaluaciones?")):
+        if self._confirm(tr("Eliminar Cuestionarios/Evaluaciones"), tr("¿Borrar el historial de Cuestionarios/Evaluaciones?")):
             self.data_manager.clear_all_tests()
             QMessageBox.information(self, tr("Éxito"), tr("Puntajes eliminados."))
 

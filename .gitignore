@@ -8,3 +8,5 @@ __pycache__/
 venv/
 /EstructuraDir.txt
 /PruebasVA/
+.venv-linux/
+/CURSOS/

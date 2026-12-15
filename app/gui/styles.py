@@ -47,7 +47,11 @@ def _splitter_qss(line_color: str) -> str:
         QSplitter::handle:hover {{ border-color: #42a5f5; }}
     """
 
-_LIGHT_QSS = _splitter_qss("#c0c0c0")
+# Dentro de las pestañas, Qt pinta los editores con el gris de la ventana: el de apuntes se fija en blanco
+# para que se vea que ahí se puede escribir.
+_LIGHT_QSS = _splitter_qss("#c0c0c0") + """
+    QTextEdit#notesEdit { background-color: #ffffff; }
+"""
 
 _DARK_QSS = _splitter_qss("#505050") + """
     QToolTip { color: #ffffff; background-color: #2a82da; border: 1px solid white; }
@@ -95,6 +99,13 @@ def slider_qss(dark: bool) -> str:
 
 def apply_theme(dark: bool, app: QApplication = None) -> None:
     app = app or QApplication.instance()
+
+    # Decirle a Qt (6.8+) qué esquema usa la app, para que no lo imponga el del sistema
+    # operativo (p. ej. Zorin/GNOME con "prefer-dark" o Windows en modo oscuro).
+    hints = app.styleHints()
+    if hasattr(hints, "setColorScheme"):
+        hints.setColorScheme(Qt.ColorScheme.Dark if dark else Qt.ColorScheme.Light)
+
     app.setStyle("Fusion")
 
     if dark:
@@ -111,6 +122,7 @@ def apply_theme(dark: bool, app: QApplication = None) -> None:
         palette.setColor(QPalette.ColorRole.ButtonText, Qt.GlobalColor.white)
         palette.setColor(QPalette.ColorRole.BrightText, Qt.GlobalColor.red)
         palette.setColor(QPalette.ColorRole.Link, QColor(link_color(True)))
+        palette.setColor(QPalette.ColorRole.LinkVisited, QColor(link_color(True)))
         palette.setColor(QPalette.ColorRole.Highlight, QColor(42, 130, 218))
         palette.setColor(QPalette.ColorRole.HighlightedText, Qt.GlobalColor.black)
         # Controles deshabilitados en gris para que se distingan de los activos.
@@ -119,5 +131,30 @@ def apply_theme(dark: bool, app: QApplication = None) -> None:
         app.setPalette(palette)
         app.setStyleSheet(_DARK_QSS)
     else:
-        app.setPalette(app.style().standardPalette())
+        # Paleta clara explícita: la "estándar" de Fusion sigue el esquema del sistema
+        # (Qt 6.5+), así que en un escritorio oscuro saldría oscura con el texto negro.
+        palette = QPalette()
+        palette.setColor(QPalette.ColorRole.Window, QColor(240, 240, 240))
+        palette.setColor(QPalette.ColorRole.WindowText, Qt.GlobalColor.black)
+        palette.setColor(QPalette.ColorRole.Base, Qt.GlobalColor.white)
+        palette.setColor(QPalette.ColorRole.AlternateBase, QColor(245, 245, 245))
+        palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(255, 255, 220))
+        palette.setColor(QPalette.ColorRole.ToolTipText, Qt.GlobalColor.black)
+        palette.setColor(QPalette.ColorRole.Text, Qt.GlobalColor.black)
+        palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(120, 120, 120))
+        palette.setColor(QPalette.ColorRole.Button, QColor(240, 240, 240))
+        palette.setColor(QPalette.ColorRole.ButtonText, Qt.GlobalColor.black)
+        palette.setColor(QPalette.ColorRole.BrightText, Qt.GlobalColor.red)
+        palette.setColor(QPalette.ColorRole.Link, QColor(link_color(False)))
+        palette.setColor(QPalette.ColorRole.LinkVisited, QColor(link_color(False)))
+        palette.setColor(QPalette.ColorRole.Highlight, QColor(48, 140, 198))
+        palette.setColor(QPalette.ColorRole.HighlightedText, Qt.GlobalColor.white)
+        palette.setColor(QPalette.ColorRole.Light, Qt.GlobalColor.white)
+        palette.setColor(QPalette.ColorRole.Midlight, QColor(227, 227, 227))
+        palette.setColor(QPalette.ColorRole.Mid, QColor(160, 160, 160))
+        palette.setColor(QPalette.ColorRole.Dark, QColor(160, 160, 160))
+        palette.setColor(QPalette.ColorRole.Shadow, QColor(105, 105, 105))
+        for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText):
+            palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(120, 120, 120))
+        app.setPalette(palette)
         app.setStyleSheet(_LIGHT_QSS)

@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """
 Función: Es el punto de entrada de la aplicación.
 
@@ -15,7 +16,7 @@ import os
 import logging
 
 # 1. Registro de mensajes (consola + reproductor.log junto a los datos del usuario).
-from app.utils.paths import get_app_data_dir, resource_path
+from app.utils.paths import get_app_data_dir
 from app.utils.logger import setup_logging
 setup_logging(get_app_data_dir())
 log = logging.getLogger("main")
@@ -26,9 +27,18 @@ if not setup_vlc_environment():
     log.warning("No se encontró la carpeta 'vlc' del proyecto; se usará el VLC instalado en el sistema.")
 
 from PyQt6.QtWidgets import QApplication, QMessageBox
-from PyQt6.QtGui import QIcon
 from PyQt6.QtCore import QTranslator, QLocale, QLibraryInfo
-from app.gui.main_window import MainWindow
+
+# 'MainWindow' importa 'vlc'. Si libVLC no está instalada (caso típico en Linux), python-vlc lanza
+# una excepción al importarse; se guarda para avisar al usuario con un cuadro de diálogo en lugar de
+# cerrar la aplicación sin explicación.
+try:
+    from app.gui.main_window import MainWindow
+    VLC_IMPORT_ERROR = None
+except (ImportError, OSError, NotImplementedError, AttributeError) as e:
+    MainWindow = None
+    VLC_IMPORT_ERROR = e
+    log.exception("No se pudo cargar libVLC")
 
 # Importar DataManager para acceder a la configuración antes de la ventana principal.
 from app.data.data_manager import DataManager
@@ -49,6 +59,17 @@ def main():
     # Qt 6 ya escala automáticamente en pantallas de alta resolución (QT_AUTO_SCREEN_SCALE_FACTOR era de Qt 5).
     app = QApplication(sys.argv)
 
+    # Sin libVLC no se puede reproducir nada: explicar cómo instalarla y salir.
+    if VLC_IMPORT_ERROR is not None:
+        from app.utils.vlc_setup import install_hint
+        hint = install_hint("vlc")
+        QMessageBox.critical(
+            None, "Reproductor de Cursos",
+            "No se encontró la librería de VLC (libVLC), necesaria para reproducir vídeos.\n\n"
+            f"Solución: {hint}\n\nDetalle: {VLC_IMPORT_ERROR}"
+        )
+        sys.exit(1)
+
     # 1. Datos del usuario (se crean una sola vez y se entregan a la ventana principal).
     data_manager = DataManager()
 
@@ -57,6 +78,8 @@ def main():
 
     # Metadatos de la instancia de la aplicación.
     app.setApplicationName(tr("Reproductor de Cursos"))
+    # En Linux, asocia la ventana a su lanzador "ReproductorCursos.desktop" (icono correcto en el dock/barra de tareas).
+    app.setDesktopFileName("ReproductorCursos")
     app.setOrganizationName("JLMLSoft")
 
     # Traducción de los textos propios de Qt al idioma elegido (menús contextuales de los campos de texto, botones "OK/Cancel" de los diálogos estándar, selector de color...).
@@ -67,9 +90,8 @@ def main():
         app.installTranslator(app._qt_translator)
 
     # Configuración del icono de la ventana y barra de tareas.
-    icon_path = resource_path("ReproductorCursos.ico")
-    if os.path.exists(icon_path):
-        app.setWindowIcon(QIcon(icon_path))
+    from app.gui.app_icon import app_icon
+    app.setWindowIcon(app_icon())
 
     # Si el archivo de datos estaba dañado, avisar y decir dónde quedó la copia.
     if data_manager.recovered_backup_path:
@@ -82,7 +104,12 @@ def main():
         )
 
     # 2. La ventana principal se abre directamente (ya no se exige elegir una carpeta antes).
-    window = MainWindow(data_manager)
+    try:
+        window = MainWindow(data_manager)
+    except RuntimeError as e:  # libVLC instalada pero sin poder iniciarse (p. ej. faltan sus plugins).
+        log.exception("No se pudo iniciar el reproductor")
+        QMessageBox.critical(None, "Reproductor de Cursos", str(e))
+        sys.exit(1)
     window.show()
 
     # 3. Bienvenida: solo la primera vez que se usa la aplicación.

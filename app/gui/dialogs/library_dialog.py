@@ -64,6 +64,8 @@ class LibraryDialog(QDialog):
         self.selected_is_audio = False
         # True si se eligió "Continuar" (abrir el curso y seguir con el último vídeo/audio).
         self.continue_requested = False
+        # True si se reescaneó: la ventana principal actualiza entonces el curso abierto.
+        self.rescanned = False
 
         self.setWindowTitle(tr("Biblioteca de cursos"))
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
@@ -115,7 +117,8 @@ class LibraryDialog(QDialog):
         btn_add_course.setToolTip(tr("Elige directamente la carpeta raíz de un curso."))
         btn_add_course.clicked.connect(self._add_course)
         self.btn_rescan = QPushButton(tr("Reescanear"))
-        self.btn_rescan.setToolTip(tr("Vuelve a buscar cursos en las carpetas añadidas (detecta cursos nuevos y cambios)."))
+        self.btn_rescan.setToolTip(tr("Actualiza todos los cursos de la biblioteca (capítulos, vídeos y audios añadidos o quitados)\n"
+                                      "y busca cursos nuevos en las carpetas de cursos añadidas."))
         self.btn_rescan.clicked.connect(self._rescan)
         self.btn_settings = QPushButton(tr("Configurar..."))
         self.btn_settings.setToolTip(tr("Temática, aplicación para prácticas y carpetas propias del curso seleccionado."))
@@ -199,7 +202,8 @@ class LibraryDialog(QDialog):
         self.lbl_summary.setText(
             (tr("1 curso en la biblioteca.") if n == 1 else tr("{n} cursos en la biblioteca.", n=n)) if n else
             tr("La biblioteca está vacía. Usa «Añadir carpeta de cursos...» para buscar todos los cursos de una carpeta."))
-        self.btn_rescan.setEnabled(bool(self.data_manager.get_setting(LIBRARY_ROOTS_SETTING, [])))
+        self.btn_rescan.setEnabled(any(c["exists"] for c in courses)
+                                   or bool(self.data_manager.get_setting(LIBRARY_ROOTS_SETTING, [])))
         self._apply_filter(self.txt_filter.text())
         self._update_buttons()
 
@@ -288,13 +292,21 @@ class LibraryDialog(QDialog):
                       tr("Se encontraron {n} cursos en:\n{path}", n=len(found), path=path))
             self._reload(found[0]["path"] if found else "")
 
+    # Busca en las carpetas de cursos y, además, actualiza los cursos añadidos o abiertos sueltos.
     def _rescan(self):
+        selected = self._selected_course()
         roots = [r for r in self.data_manager.get_setting(LIBRARY_ROOTS_SETTING, []) if os.path.isdir(r)]
-        if roots and self._scan(roots) is not None:
-            self._reload()
+        courses = [c["path"] for c in self.data_manager.get_library_courses() if c["exists"]]
+        found = self._scan(roots, courses)
+        if found is None:
+            return
+        self.rescanned = True
+        self._reload(selected["path"] if selected else "")
+        self.lbl_summary.setText(self.lbl_summary.text() + "  " + tr("Reescaneo terminado. Cursos actualizados: {n}.", n=len(found)))
 
-    # Escanea las raíces mostrando una ventana de progreso que permite cancelar. Devuelve los cursos o None si se canceló.
-    def _scan(self, roots):
+    # Escanea las raíces y los cursos sueltos ('courses') que no estén en ellas, mostrando una ventana de progreso que
+    # permite cancelar. Devuelve los cursos o None si se canceló.
+    def _scan(self, roots, courses=()):
         progress = QProgressDialog(tr("Buscando cursos..."), tr("Cancelar"), 0, 0, self)
         progress.setWindowTitle(tr("Biblioteca de cursos"))
         progress.setWindowModality(Qt.WindowModality.WindowModal)
@@ -310,6 +322,13 @@ class LibraryDialog(QDialog):
         try:
             for root in roots:
                 found.extend(scan_library(root, on_progress=on_progress))
+            done = {os.path.normcase(c["path"]) for c in found}
+            for path in courses:
+                if os.path.normcase(path) not in done:
+                    on_progress(path)
+                    summary = summarize_course(path)
+                    if summary:
+                        found.append(summary)
         except _ScanCancelled:
             progress.close()
             return None

@@ -17,6 +17,9 @@ import subprocess
 import sys
 import logging
 
+from app.logic import app_catalog
+from app.utils.vlc_setup import external_app_environment, external_launch
+
 log = logging.getLogger(__name__)
 
 # =================================================
@@ -110,8 +113,8 @@ class FileManager:
         candidates = [c for c in (*preferred, "code") if c]
 
         for cmd in candidates:
-            executable = FileManager.resolve_executable(cmd)
-            if not executable:
+            argv = FileManager.build_open_command(cmd, path)
+            if not argv:
                 continue
 
             try:
@@ -119,9 +122,41 @@ class FileManager:
                 if sys.platform == "win32":
                     # Evita que aparezca una ventana de consola al lanzar 'code.cmd'.
                     kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
-                subprocess.Popen([executable, path], **kwargs)
+                # Con el entorno de la sesión del usuario, sin las variables propias del Reproductor.
+                with external_launch():
+                    subprocess.Popen(argv, env=external_app_environment(), **kwargs)
                 return True
             except OSError as e:
-                log.error("Error intentando abrir el IDE '%s': %s", executable, e)
+                log.error("Error intentando abrir la aplicación '%s': %s", cmd, e)
 
         return False
+
+    # Abre un archivo con la aplicación que el equipo tiene asignada a su tipo. En Linux se usa xdg-open con el
+    # entorno de la sesión (ver vlc_setup.external_app_environment). Devuelve False si este sistema no lo
+    # resuelve aquí: la interfaz usa entonces QDesktopServices (Windows: la asociación de archivos del sistema).
+    @staticmethod
+    def open_with_system(path: str) -> bool:
+        if not sys.platform.startswith("linux"):
+            return False
+        opener = shutil.which("xdg-open")
+        if not opener:
+            return False
+        try:
+            subprocess.Popen([opener, path], env=external_app_environment(),
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+        except OSError as e:
+            log.error("No se pudo abrir '%s' con xdg-open: %s", path, e)
+            return False
+
+    # Orden para abrir 'path' con 'cmd' ([] si la aplicación no existe).
+    # 'cmd' puede ser una ruta o nombre de ejecutable, o una aplicación elegida de la lista: en Linux "desktop:<id>",
+    # que se abre con la línea Exec de su .desktop (así funcionan también las de Flatpak y Snap), y en Windows "lnk:<ruta>",
+    # que se abre con el destino y los argumentos del acceso directo del menú Inicio.
+    @staticmethod
+    def build_open_command(cmd: str, path: str) -> list:
+        if app_catalog.is_catalog_reference(cmd):
+            app = app_catalog.find_app(cmd)
+            return app_catalog.build_command(app, path) if app else []
+        executable = FileManager.resolve_executable(cmd)
+        return [executable, path] if executable else []

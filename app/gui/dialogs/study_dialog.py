@@ -493,7 +493,7 @@ class StudyDialog(QDialog):
                              f"<span style='color:gray'>({html.escape(c['course_name'])})</span></li>")
             parts.append("</ul>")
         if tests:
-            parts.append("<p><b>" + tr("Tests realizados") + "</b></p><ul>")
+            parts.append("<p><b>" + tr("Cuestionarios/Evaluaciones realizados") + "</b></p><ul>")
             for t in tests:
                 parts.append(f"<li>📝 {html.escape(_media_name(t['test_key']))}: <b>{t['percent']:.0f} %</b> "
                              f"<span style='color:gray'>({html.escape(t['course_name'])})</span></li>")

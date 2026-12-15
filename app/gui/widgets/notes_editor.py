@@ -99,6 +99,7 @@ class RichNotesEdit(QTextEdit):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setObjectName("notesEdit")   # Lo usa la hoja de estilo (styles.py) para el fondo blanco.
         self.setAcceptRichText(True)
         self.setMouseTracking(True)
         self.viewport().setMouseTracking(True)

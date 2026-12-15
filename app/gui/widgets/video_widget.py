@@ -44,6 +44,12 @@ class VideoWidget(QWidget):
         # Configuración visual base (Fondo Negro)
         self.setStyleSheet("background-color: black;")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+        # VLC dibuja directamente sobre la ventana nativa de este widget (HWND en Windows, ventana X11 en Linux).
+        # Se fuerza una ventana nativa propia (sin convertir en nativos a los padres) para que el identificador sea
+        # estable y VLC no pinte encima de toda la ventana principal en Linux.
+        self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_DontCreateNativeAncestors, True)
         
         # --- OVERLAY PARA MODO AUDIO --- #
         

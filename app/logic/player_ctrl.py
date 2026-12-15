@@ -51,7 +51,15 @@ class PlayerController(QObject):
     
     def __init__(self):
         super().__init__()
-        self._instance = vlc.Instance()
+        # En Linux, '--no-xlib' evita que libVLC use Xlib desde sus propios hilos (Qt no llama a
+        # XInitThreads), lo que provocaba cierres del tipo "[xcb] Unknown sequence number".
+        args = ["--no-xlib"] if sys.platform.startswith("linux") else []
+        self._instance = vlc.Instance(args) or vlc.Instance()
+        if self._instance is None:
+            from app.utils.vlc_setup import install_hint
+            raise RuntimeError(
+                "No se pudo iniciar libVLC. Instala VLC con: " + install_hint("vlc")
+            )
         self._player = self._instance.media_player_new()
         
         # Configuraciones base de VLC para evitar conflictos con la UI

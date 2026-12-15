@@ -44,7 +44,7 @@ def _documents_dir() -> str:
 
 def _summary_text(manifest: dict) -> str:
     s = manifest.get("summary", {})
-    return tr("{courses} cursos · {done} vistos · {notes} apuntes · {tests} tests · {time} de estudio",
+    return tr("{courses} cursos · {done} vistos · {notes} apuntes · {tests} cuestionarios · {time} de estudio",
               courses=s.get("courses", 0), done=s.get("completed", 0), notes=s.get("notes", 0),
               tests=s.get("tests", 0), time=format_duration(s.get("study_seconds", 0)))
 
@@ -132,7 +132,7 @@ class ImportDialog(QDialog):
         self.table.itemDoubleClicked.connect(lambda *_: self._change_folder())
         layout.addWidget(self.table, 1)
 
-        warning = QLabel(tr("⚠ Importar <b>reemplaza</b> tus datos actuales de este equipo (progreso, apuntes, tests, "
+        warning = QLabel(tr("⚠ Importar <b>reemplaza</b> tus datos actuales de este equipo (progreso, apuntes, cuestionarios, "
                             "tiempo de estudio y configuración). Antes se guarda automáticamente una copia de ellos."))
         warning.setWordWrap(True)
         warning.setStyleSheet("color: #cc7700;")

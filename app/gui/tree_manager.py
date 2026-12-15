@@ -19,6 +19,8 @@ from app.config import VIDEO_EXTS, AUDIO_EXTS
 from app.utils.paths import resource_path
 from app.utils.helpers import format_date_name, safe_relpath, get_media_path, natural_sort_key
 from app.data.data_manager import DataManager
+from app.logic.course_config import CourseConfig, DEFAULT_EXERCISE_PREFIXES
+from app.logic.course_layout import find_tests
 from app.gui.styles import COMPLETED_GREEN
 from app.gui.widgets.progress_delegate import ProgressDelegate, PROGRESS_ROLE
 from app.utils.i18n import tr
@@ -44,6 +46,7 @@ class CourseTreeManager:
         self.data_manager = data_manager
         self.dark_mode = dark_mode
         self.course_path = ""
+        self.exercise_prefixes = tuple(DEFAULT_EXERCISE_PREFIXES)
 
         # Mini barra de progreso en las filas de capítulo.
         self.tree.setItemDelegate(ProgressDelegate(self.tree))
@@ -133,12 +136,18 @@ class CourseTreeManager:
     # =================================================
     
     # Lógica principal para cursos de video.
-    # Estructura: Raíz -> Capítulos (Carpetas) -> Videos/Tests
+    # Estructuras admitidas:
+    # - Raíz -> Capítulos (carpetas) -> Vídeos/Tests.
+    # - Raíz -> Vídeos, con una sola carpeta de tests para todo el curso (los tests van en un grupo al final).
+    # - Mezcla de ambas. Las carpetas sin vídeos ni tests (ejercicios, recursos...) no se listan: se abren desde los paneles inferiores.
 
     def build_video_tree(self, root_path: str):
         # La ruta del curso es la base de las rutas relativas con las que se consultan los vistos.
         self.course_path = root_path
+        self.exercise_prefixes = CourseConfig.load(self.data_manager, root_path).prefixes
         self.tree.clear()
+        root_item = self.tree.invisibleRootItem()
+        _, shared_dirs = find_tests(root_path, self.exercise_prefixes)
         try:
             entries = sorted(os.listdir(root_path), key=natural_sort_key)
         except OSError:
@@ -155,7 +164,7 @@ class CourseTreeManager:
         # 2. Carpetas (Capítulos).
         for entry in entries:
             full_path = os.path.join(root_path, entry)
-            if not os.path.isdir(full_path):
+            if not os.path.isdir(full_path) or entry in shared_dirs:
                 continue
             
             # Crear nodo padre (Capítulo).
@@ -169,7 +178,7 @@ class CourseTreeManager:
             try:
                 sub_files = sorted(os.listdir(full_path), key=natural_sort_key)
             except OSError:
-                continue
+                sub_files = []
 
             # Agregar Videos dentro del capítulo.
             for f in sub_files:
@@ -181,6 +190,12 @@ class CourseTreeManager:
             # Buscar y agregar Tests dentro del capítulo.
             self._scan_tests(chapter_item, full_path)
 
+            if not chapter_item.childCount():
+                root_item.removeChild(chapter_item)
+
+        # 3. Tests comunes a todo el curso (carpeta "Tests" en la raíz).
+        self._scan_tests(root_item, root_path)
+
     # =================================================
     # CONSTRUIR ÁRBOL DE AUDIOS (BUILD_AUDIO_TREE)
     # =================================================
@@ -190,6 +205,7 @@ class CourseTreeManager:
 
     def build_audio_tree(self, root_path: str):
         self.course_path = root_path
+        self.exercise_prefixes = CourseConfig.load(self.data_manager, root_path).prefixes
         self.tree.clear()
         root_name = os.path.basename(root_path.rstrip(os.sep))
         # Nodo raíz del curso
@@ -214,9 +230,13 @@ class CourseTreeManager:
 
         dirs = [e for e in entries if os.path.isdir(os.path.join(current_path, e))]
         files = [e for e in entries if os.path.isfile(os.path.join(current_path, e))]
+        flattened = []   # Carpetas mostradas como un audio: sus tests van al grupo de esta carpeta.
+        _, shared_dirs = find_tests(current_path, self.exercise_prefixes)
 
         # Procesar Carpetas
         for d_name in dirs:
+            if d_name in shared_dirs:
+                continue
             full_dir_path = os.path.join(current_path, d_name)
             
             # Lógica de aplanamiento (Smart Flatten).
@@ -236,6 +256,7 @@ class CourseTreeManager:
                 # Caso especial: Carpeta se visualiza como un nodo reproducible.
                 chapter_display = parent_item.text(0)
                 self._add_audio_node(parent_item, full_dir_path, target_file, chapter_display)
+                flattened.append(full_dir_path)
             else:
                 # Caso normal: Es una carpeta contenedora, seguimos bajando.
                 display_text = format_date_name(d_name)
@@ -244,12 +265,18 @@ class CourseTreeManager:
                 font = dir_item.font(0); font.setBold(True); dir_item.setFont(0, font)
                 # Llamada recursiva
                 self._build_audio_recursive(dir_item, full_dir_path)
+                # Una carpeta sin audios ni tests (ejercicios, recursos...) sería un nodo sin función.
+                if not dir_item.childCount():
+                    parent_item.removeChild(dir_item)
 
         # Procesar Archivos sueltos
         for f_name in files:
             if f_name.lower().endswith(AUDIO_EXTS):
                 chapter_display = parent_item.text(0)
                 self._add_audio_node(parent_item, current_path, f_name, chapter_display)
+
+        # Tests de esta carpeta, en un grupo al final.
+        self._scan_tests(parent_item, current_path, *flattened)
 
     # =================================================
     # CREAR ITEM DE MEDIA (_CREATE_MEDIA_ITEM)
@@ -270,24 +297,31 @@ class CourseTreeManager:
     # ESCANEAR TESTS (_SCAN_TESTS)
     # =================================================
     
-    # Busca una carpeta llamada "Tests" dentro del capítulo y agrega los exámenes al árbol.
+    # Agrega a 'parent_item' un grupo "Cuestionarios/Evaluaciones" con los tests de las carpetas indicadas
+    # (ver course_layout.find_tests). Si no hay ninguno, no crea el grupo.
 
-    def _scan_tests(self, parent_item, folder_path):
-        tests_path = os.path.join(folder_path, "Tests")
-        if os.path.exists(tests_path) and os.path.isdir(tests_path):
-            test_files = [f for f in os.listdir(tests_path) if f.endswith(".test")]
-            if test_files:
-                # Crear sub-nodo "Test/Evaluaciones"
-                root_t = QTreeWidgetItem(parent_item)
-                root_t.setText(0, tr("Test/Evaluaciones"))
-                f = root_t.font(0); f.setItalic(True); root_t.setFont(0, f)
-                
-                for t_file in sorted(test_files, key=natural_sort_key):
-                    t_item = QTreeWidgetItem(root_t)
-                    t_item.setText(0, os.path.splitext(t_file)[0])
-                    t_item.setIcon(0, self.icon_test)
-                    t_data = {"type": "test", "path": os.path.join(tests_path, t_file)}
-                    t_item.setData(0, Qt.ItemDataRole.UserRole, t_data)
+    def _scan_tests(self, parent_item, *folders):
+        tests = [t for folder in folders for t in find_tests(folder, self.exercise_prefixes)[0]]
+        if not tests:
+            return
+        tests.sort(key=lambda p: natural_sort_key(os.path.basename(p)))
+        names = [os.path.splitext(os.path.basename(p))[0] for p in tests]
+        group = self._create_tests_group(parent_item)
+        for test_path, name in zip(tests, names):
+            # Dos tests con el mismo nombre (en subcarpetas distintas) se distinguen por su carpeta.
+            text = f"{os.path.basename(os.path.dirname(test_path))} / {name}" if names.count(name) > 1 else name
+            item = QTreeWidgetItem(group)
+            item.setText(0, text)
+            item.setIcon(0, self.icon_test)
+            item.setData(0, Qt.ItemDataRole.UserRole, {"type": "test", "path": test_path})
+
+    def _create_tests_group(self, parent_item):
+        group = QTreeWidgetItem(parent_item)
+        group.setText(0, tr("Cuestionarios/Evaluaciones"))
+        font = group.font(0)
+        font.setItalic(True)
+        group.setFont(0, font)
+        return group
 
     # =================================================
     # AGREGAR NODO AUDIO (_ADD_AUDIO_NODE)

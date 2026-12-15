@@ -3,7 +3,7 @@ Función: Diálogos de mensajes reutilizables.
 
 Ventanas pequeñas con los botones centrados que antes estaban escritas dentro de
 main_window.py: información, confirmación, información del curso (info.txt) y la
-pregunta de dónde abrir los ejercicios. Los colores del tema oscuro los aplica la
+pregunta de dónde abrir los ejercicios y la de con qué aplicación abrir un archivo relacionado. Los colores del tema oscuro los aplica la
 hoja de estilo global (ver styles.py).
 
 """
@@ -14,11 +14,14 @@ hoja de estilo global (ver styles.py).
 
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QStyle, QTextBrowser,
-    QFrame, QRadioButton, QDialogButtonBox
+    QFrame, QRadioButton, QDialogButtonBox, QCheckBox
 )
 from PyQt6.QtCore import Qt
 
+import html
+
 from app.gui.styles import link_color
+from app.logic.course_config import OPEN_WITH_COURSE_APP, OPEN_WITH_SYSTEM
 from app.utils.helpers import plain_text_to_html_fragment
 from app.utils.i18n import tr
 
@@ -227,3 +230,64 @@ def ask_open_location(parent):
     if dlg.exec() != QDialog.DialogCode.Accepted:
         return None
     return "original" if rb_original.isChecked() else "work"
+
+
+# =================================================
+# ¿CON QUÉ APLICACIÓN ABRIR UN ARCHIVO? (ASK_OPEN_FILE)
+# =================================================
+
+# Se pregunta al pulsar un archivo de "Archivos relacionados del Capítulo": con la aplicación del curso o con la
+# que el equipo tiene asignada a ese tipo de archivo. 'system_name' es el nombre de esa aplicación ("" si no se
+# sabe); 'system_hint' es un aviso opcional sobre ella (de terminal, o el equipo no tiene ninguna).
+# Devuelve (OPEN_WITH_COURSE_APP | OPEN_WITH_SYSTEM | None si se cancela, recordar la elección).
+
+def ask_open_file(parent, file_name: str, extension: str, app_name: str, system_name: str = "",
+                  system_hint: str = "", default: str = OPEN_WITH_COURSE_APP):
+    dlg = _base_dialog(parent, tr("Abrir archivo"), 460)
+    layout = QVBoxLayout(dlg)
+    question = tr("¿Cómo quieres abrir «{file}»?", file=html.escape(file_name))
+    layout.addLayout(_icon_and_text(dlg, QStyle.StandardPixmap.SP_MessageBoxQuestion, f"<b>{question}</b>", center=False))
+
+    if system_hint:
+        hint = QLabel(system_hint)
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: gray;")
+        layout.addWidget(hint)
+    layout.addSpacing(10)
+
+    choice = {"value": None}
+
+    def pick(value):
+        choice["value"] = value
+        dlg.accept()
+
+    btn_course = QPushButton(tr("Abrir con {app}", app=app_name))
+    btn_course.setToolTip(tr("La aplicación para prácticas de este curso."))
+    btn_course.clicked.connect(lambda: pick(OPEN_WITH_COURSE_APP))
+    system_text = (tr("Abrir con la aplicación habitual de tu equipo ({app})", app=system_name) if system_name
+                   else tr("Abrir con la aplicación habitual de tu equipo"))
+    btn_system = QPushButton(system_text)
+    btn_system.setToolTip(tr("La que usa tu equipo al abrir este tipo de archivo desde el explorador de archivos."))
+    btn_system.clicked.connect(lambda: pick(OPEN_WITH_SYSTEM))
+    btn_cancel = QPushButton(tr("Cancelar"))
+    btn_cancel.clicked.connect(dlg.reject)
+    (btn_system if default == OPEN_WITH_SYSTEM else btn_course).setDefault(True)
+    for btn in (btn_course, btn_system):
+        btn.setAutoDefault(True)
+
+    # Los dos botones uno debajo del otro: los nombres de las aplicaciones pueden ser largos.
+    for btn in (btn_course, btn_system):
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setMinimumHeight(32)
+        layout.addWidget(btn)
+    layout.addSpacing(6)
+
+    kind = extension if extension else tr("sin extensión")
+    chk_remember = QCheckBox(tr("Recordar mi elección para los archivos {kind} de este curso", kind=kind))
+    chk_remember.setToolTip(tr("Se puede cambiar en «Configurar curso»."))
+    layout.addWidget(chk_remember)
+    layout.addSpacing(6)
+    layout.addLayout(_centered_buttons(btn_cancel))
+
+    dlg.exec()
+    return choice["value"], choice["value"] is not None and chk_remember.isChecked()

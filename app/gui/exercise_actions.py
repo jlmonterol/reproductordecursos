@@ -5,6 +5,9 @@ Copiar los ejercicios de un capítulo al directorio de trabajo (con copia de
 seguridad si ya había archivos) y abrirlos en el IDE, preguntando si se usa la
 carpeta original del curso o la de trabajo. Antes estaba dentro de main_window.py.
 
+También abre los "Archivos relacionados del Capítulo", preguntando si se usa la
+aplicación del curso o la que el equipo tiene asignada a ese tipo de archivo.
+
 """
 
 # =================================================
@@ -15,13 +18,18 @@ import os
 from typing import Optional
 
 from PyQt6.QtWidgets import QMessageBox, QSpacerItem, QSizePolicy
+from PyQt6.QtGui import QDesktopServices
+from PyQt6.QtCore import QUrl
 
 from app.data.data_manager import DataManager
 from app.logic.file_manager import FileManager
-from app.logic.course_config import CourseConfig, DEFAULT_EXERCISE_PREFIXES
-from app.gui.dialogs.message_dialogs import show_info, ask_open_location
+from app.logic import app_catalog
+from app.logic.course_config import (CourseConfig, DEFAULT_EXERCISE_PREFIXES, OPEN_WITH_COURSE_APP, OPEN_WITH_SYSTEM,
+                                     app_display_name)
+from app.gui.dialogs.message_dialogs import show_info, ask_open_location, ask_open_file
 from app.utils.helpers import natural_sort_key
-from app.utils.i18n import tr
+from app.utils.i18n import tr, current_language
+from app.utils.vlc_setup import external_launch
 
 # Prefijos por defecto de las carpetas que se consideran "ejercicios" dentro de un capítulo (cada curso puede definir los suyos).
 EXERCISE_PREFIXES = tuple(DEFAULT_EXERCISE_PREFIXES)
@@ -51,6 +59,8 @@ class ExerciseActions:
     def __init__(self, parent, data_manager: DataManager):
         self.parent = parent
         self.data_manager = data_manager
+        # Última respuesta por (curso, extensión) en esta sesión: es el botón resaltado la próxima vez.
+        self._last_choice = {}
 
     # Ruta destino: DirectorioTrabajo / NombreCurso / NombreCapítulo (None si no hay directorio de trabajo).
     # Se usa el directorio de trabajo propio del curso si lo tiene; si no, el global de Opciones.
@@ -69,6 +79,70 @@ class ExerciseActions:
             QMessageBox.warning(self.parent, tr("Aplicación no encontrada"),
                                 tr("No se pudo abrir la aplicación ni un editor de código.\n"
                                 "Configúrala en 'Configurar curso' o en 'Opciones'."))
+
+    # =================================================
+    # ARCHIVOS RELACIONADOS DEL CAPÍTULO
+    # =================================================
+
+    # Aplicación configurada para el curso: la propia o, si no tiene, la de Opciones. "" si no hay ninguna
+    # disponible en este equipo (por ejemplo, una elegida en Windows al usar los datos en Linux).
+    def configured_app(self, course_path: str) -> str:
+        own = CourseConfig.load(self.data_manager, course_path).app_path if course_path else ""
+        for candidate in (own, self.data_manager.get_ide_path()):
+            if candidate and FileManager.build_open_command(candidate, course_path or "."):
+                return candidate
+        return ""
+
+    # Abre un archivo relacionado. Si el curso tiene aplicación, pregunta con cuál abrirlo (salvo que se haya
+    # pedido recordar la respuesta para ese tipo de archivo); si no, lo abre con la aplicación del equipo.
+    def open_related_file(self, path: str, course_path: str) -> None:
+        app_ref = self.configured_app(course_path)
+        if not app_ref:
+            self.open_with_system(path)
+            return
+
+        config = CourseConfig.load(self.data_manager, course_path)
+        extension = os.path.splitext(path)[1].lower()
+        choice = config.file_open_choices.get(extension)
+        if choice is None:
+            choice, remember = self._ask_how_to_open(path, extension, app_ref, course_path)
+            if choice is None:
+                return
+            self._last_choice[(course_path, extension)] = choice
+            if remember:
+                config.file_open_choices[extension] = choice
+                config.save(self.data_manager, course_path)
+
+        if choice == OPEN_WITH_SYSTEM:
+            self.open_with_system(path)
+        elif not FileManager.open_in_ide(path, app_ref):
+            QMessageBox.warning(self.parent, tr("Aplicación no encontrada"),
+                                tr("No se pudo abrir el archivo con {app}.", app=app_display_name(app_ref)))
+
+    def _ask_how_to_open(self, path: str, extension: str, app_ref: str, course_path: str):
+        system = app_catalog.system_default_app(path, current_language())
+        system_name, hint = "", ""
+        if system is not None:
+            system_name = system.name
+            # Antes que los demás avisos: abrirlo pondría en marcha el archivo, que no suele ser lo que se busca.
+            if system.runs_file:
+                hint = (tr("Tu equipo no muestra este tipo de archivo: lo ejecuta con {app}.", app=system.name) if system.name
+                        else tr("Tu equipo no muestra este tipo de archivo: lo ejecuta."))
+            elif not system.name:
+                hint = tr("Tu equipo no tiene una aplicación asignada para este tipo de archivo.")
+            elif system.terminal:
+                hint = tr("Tu equipo abre este tipo de archivo con {app}, que funciona dentro de una terminal: "
+                          "es posible que no se vea ninguna ventana.", app=system.name)
+        default = self._last_choice.get((course_path, extension), OPEN_WITH_COURSE_APP)
+        return ask_open_file(self.parent, os.path.basename(path), extension, app_display_name(app_ref),
+                             system_name, hint, default)
+
+    # Con la aplicación que el equipo tiene asignada a ese tipo de archivo.
+    @staticmethod
+    def open_with_system(path: str) -> None:
+        if not FileManager.open_with_system(path):
+            with external_launch():
+                QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
     # Pregunta si abrir la carpeta original o la de trabajo. Si se elige la de trabajo y aún no tiene archivos, ofrece copiarlos primero.
     def open_exercises(self, exercises_path: str, chapter_dir: str, course_path: str) -> None:

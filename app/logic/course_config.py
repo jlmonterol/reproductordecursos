@@ -15,9 +15,15 @@ Se guarda en la base de datos (DataManager.get/set_course_config).
 
 import os
 from dataclasses import dataclass, field, asdict
-from typing import List, Tuple
+from typing import Dict, List, Tuple
 
 from app.data.data_manager import DataManager
+from app.logic import app_catalog
+from app.utils.i18n import current_language
+
+# Respuestas a "¿Cómo quieres abrir este archivo?" (archivos relacionados del capítulo).
+OPEN_WITH_COURSE_APP = "course"     # Con la aplicación para prácticas del curso (o la de Opciones).
+OPEN_WITH_SYSTEM = "system"         # Con la aplicación que el equipo tiene asignada a ese tipo de archivo.
 
 # Prefijo por defecto de las carpetas de ejercicios ("ejercicio" cubre también "ejercicios").
 DEFAULT_EXERCISE_PREFIXES = ["ejercicio"]
@@ -28,9 +34,13 @@ DEFAULT_EXERCISE_PREFIXES = ["ejercicio"]
 # =================================================
 
 # Nombre corto de una aplicación a partir de su ruta ("C:/.../blender.exe" -> "Blender"); "" si no hay.
+# Para una aplicación elegida de la lista ("desktop:..." o "lnk:...") se usa el nombre que tiene en el menú del sistema.
 def app_display_name(app_path: str) -> str:
     if not app_path:
         return ""
+    if app_catalog.is_catalog_reference(app_path):
+        app = app_catalog.find_app(app_path, current_language())
+        return app.name if app else app_catalog.reference_name(app_path)
     name = os.path.splitext(os.path.basename(app_path))[0]
     return name[:1].upper() + name[1:] if name else ""
 
@@ -42,6 +52,8 @@ class CourseConfig:
     exercise_prefixes: List[str] = field(default_factory=lambda: list(DEFAULT_EXERCISE_PREFIXES))
     resources_dir: str = ""           # Carpeta de recursos (absoluta o relativa al curso)
     work_dir: str = ""                # Directorio de trabajo propio ("" = el global de Opciones)
+    # Cómo abrir los "Archivos relacionados" de cada tipo, si el usuario pidió recordarlo: {".py": "course"}.
+    file_open_choices: Dict[str, str] = field(default_factory=dict)
 
     # --- Carga y guardado --- #
 
@@ -52,6 +64,10 @@ class CourseConfig:
         for key in ("subject", "app_path", "resources_dir", "work_dir"):
             if isinstance(raw.get(key), str):
                 setattr(cfg, key, raw[key].strip())
+        choices = raw.get("file_open_choices")
+        if isinstance(choices, dict):
+            cfg.file_open_choices = {str(ext).lower(): value for ext, value in choices.items()
+                                     if value in (OPEN_WITH_COURSE_APP, OPEN_WITH_SYSTEM)}
         prefixes = raw.get("exercise_prefixes")
         if isinstance(prefixes, list):
             cleaned = [str(p).strip().lower() for p in prefixes if str(p).strip()]

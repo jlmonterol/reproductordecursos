@@ -67,6 +67,7 @@ from app.gui.dialogs.message_dialogs import (show_info, ask_confirmation, ask_re
 from app.gui.dialogs.note_versions_dialog import NoteVersionsDialog
 from app.gui.exercise_actions import ExerciseActions, find_exercise_folder
 from app.gui.tree_manager import CourseTreeManager
+from app.gui.app_icon import app_icon
 from app.gui.styles import apply_theme, slider_qss, title_color, time_label_color, link_color
 from app.utils.i18n import tr
 
@@ -195,9 +196,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(APP_NAME)
         # Tamaño por defecto (se sobrescribirá si hay datos guardados).
         self.resize(1200, 720)
-        icon_path = resource_path("ReproductorCursos.ico")
-        if os.path.exists(icon_path):
-            self.setWindowIcon(QIcon(icon_path))
+        self.setWindowIcon(app_icon())
 
         # 2. Construir Interfaz (Método Gigante).
 
@@ -534,18 +533,18 @@ class MainWindow(QMainWindow):
         lbl_name = QLabel(AUTHOR)
         lbl_name.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        lbl_year = QLabel(COPYRIGHT_YEAR)
-        lbl_year.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lbl_year.setStyleSheet("font-weight: bold;")
-
         self.lbl_email = EmailLabel(f"mailto:{CONTACT_EMAIL}?subject={FOOTER_EMAIL_SUBJECT}", CONTACT_EMAIL)
         self.lbl_email.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_email.setToolTip(tr("Se abre tu correo… ¡y espero tu mensaje alegre! ;)"))
 
+        lbl_year = QLabel(COPYRIGHT_YEAR)
+        lbl_year.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl_year.setStyleSheet("font-weight: bold;")
+
         footer_layout.addWidget(lbl_created)
         footer_layout.addWidget(lbl_name)
-        footer_layout.addWidget(lbl_year)
         footer_layout.addWidget(self.lbl_email)
+        footer_layout.addWidget(lbl_year)
 
         left_layout.addWidget(footer_widget)
 
@@ -1280,6 +1279,54 @@ class MainWindow(QMainWindow):
         elif self.course_path:
             # Desde la biblioteca se pudo cambiar la configuración del curso abierto.
             self.course_config = CourseConfig.load(self.data_manager, self.course_path)
+            if dlg.rescanned:
+                self._reload_course_tree()
+
+    # Reconstruye el árbol del curso abierto (tras reescanear) sin interrumpir la reproducción ni tocar los apuntes.
+    def _reload_course_tree(self):
+        if not os.path.isdir(self.course_path):
+            return
+        self._cancel_countdown()
+        expanded = {key for key, item in self._tree_branches() if item.isExpanded()}
+        current_path = get_media_path(self.current_media_info)
+        self._unsaved_item = None   # El árbol se reconstruye.
+
+        forced_audio = bool((self.data_manager.get_setting("last_course") or {}).get("audio"))
+        is_audio = forced_audio or not CourseScanner.directory_has_videos(self.course_path)
+        if is_audio:
+            self.tree_manager.build_audio_tree(self.course_path)
+        else:
+            self.tree_manager.build_video_tree(self.course_path)
+        if not self.current_media_info:
+            self.is_audio_mode = is_audio
+            self.videoWidget.set_audio_mode(is_audio)
+
+        for key, item in self._tree_branches():
+            if key in expanded:
+                item.setExpanded(True)
+        item = self._media_item_for(current_path) if current_path else None
+        if item is not None:
+            self.tree.setCurrentItem(item)
+        self._update_unsaved_indicator()
+        self._refresh_progress()
+        parent_dir = self.current_media_info.get("parent_dir") if self.current_media_info else None
+        if parent_dir:
+            self._load_related_files(parent_dir)
+
+    # Nodos del árbol que tienen hijos, con una clave (textos desde la raíz) que se conserva al reconstruirlo.
+    def _tree_branches(self):
+        out = []
+        iterator = QTreeWidgetItemIterator(self.tree)
+        while iterator.value():
+            item = iterator.value()
+            if item.childCount():
+                key, node = [], item
+                while node is not None:
+                    key.insert(0, node.text(0))
+                    node = node.parent()
+                out.append((tuple(key), item))
+            iterator += 1
+        return out
 
     # =============================================================
     #   APERTURA DE CURSOS (_OPEN_COURSE)
@@ -1695,7 +1742,7 @@ class MainWindow(QMainWindow):
         # 2. Carga y ejecución
         test_data = CourseScanner.load_test_file(info["path"])
         if not test_data:
-            QMessageBox.critical(self, tr("Error"), tr("El archivo de test es inválido o está vacío."))
+            QMessageBox.critical(self, tr("Error"), tr("El archivo del cuestionario es inválido o está vacío."))
             return
 
         # El historial se guarda por la ruta relativa del .test (ej: "02 - Capítulo\Tests\Evaluacion.test"), así dos capítulos con un test del mismo nombre no lo comparten.
@@ -1793,7 +1840,7 @@ class MainWindow(QMainWindow):
     def _on_pomodoro_finished(self):
         self.is_pomodoro_active = False
         self.lbl_pomodoro_status.setText(tr("¡Sesión completada!"))
-        self.lbl_pomodoro_status.setStyleSheet("color: #0000aa; font-weight: bold; font-size: 11pt;") # Azul final
+        self.lbl_pomodoro_status.setStyleSheet(f"color: {link_color(self.dark_mode)}; font-weight: bold; font-size: 11pt;") # Azul final
         show_info(self, tr("Felicidades"), tr("Has completado todos los ciclos del Pomodoro."))
 
     # --- NUEVOS MÉTODOS PARA PARPADEO Y PAUSA --- #
@@ -2090,37 +2137,52 @@ class MainWindow(QMainWindow):
             log.warning("No se pudo leer el directorio del capítulo: %s", e)
             return
 
+        # Capítulo sin ejercicios propios: se ofrecen los comunes de la raíz del curso, si los hay.
+        shared = self._shared_exercises(folder)
+        if shared:
+            self._add_exercise_widget(shared, self.course_path)
+
         for f in entries:
             full_p = os.path.join(folder, f)
 
             # SECCIÓN EJERCICIOS (Refactorizada con Widget)
             # Las carpetas de ejercicios/prácticas se reconocen por los prefijos configurados en el curso.
             if os.path.isdir(full_p) and f.lower().startswith(self.course_config.prefixes):
-
-                ex_widget = ExerciseWidget(
-                    parent=self.exercises_container,
-                    folder_path=full_p,
-                    folder_name=f,
-                    dark_mode=self.dark_mode,
-                    app_name=self.course_config.app_name or app_display_name(self.data_manager.get_ide_path())
-                )
-
-                # CONECTAMOS las señales a nuestros métodos locales.
-                # Usamos lambda para pasar los argumentos necesarios (ruta fuente, ruta padre)
-                ex_widget.on_open_ide_click = lambda p, parent=folder: self.exercise_actions.open_exercises(p, parent, self.course_path)
-                ex_widget.on_copy_click = lambda p, parent=folder: self.exercise_actions.copy_to_work_dir(p, parent, self.course_path)
-
-                self.ex_layout.addWidget(ex_widget)
+                self._add_exercise_widget(full_p, folder)
 
             elif os.path.isfile(full_p):
                 ext = os.path.splitext(f)[1].lower()
                 # if ext not in VIDEO_EXTS and ext not in AUDIO_EXTS and ext != ".test" and not f.endswith(".txt") and not f.endswith(".md"):
                 if ext not in VIDEO_EXTS and ext not in AUDIO_EXTS and ext != ".test" and not f.endswith(".txt"):
                      btn = QPushButton(f)
-                     btn.clicked.connect(lambda ch, p=full_p: QDesktopServices.openUrl(QUrl.fromLocalFile(p)))
+                     # Pregunta si abrirlo con la aplicación del curso o con la del equipo (ver ExerciseActions).
+                     btn.clicked.connect(lambda ch, p=full_p: self.exercise_actions.open_related_file(p, self.course_path))
                      self.files_layout.addWidget(btn)
 
-    # F8: abre con la aplicación configurada la carpeta de ejercicios del capítulo actual (si existe).
+    # Carpeta de ejercicios de la raíz del curso, para los capítulos que no tienen la suya ("" si no aplica).
+    def _shared_exercises(self, folder: str) -> str:
+        if self._same_path(folder, self.course_path) or find_exercise_folder(folder, self.course_config.prefixes):
+            return ""
+        return find_exercise_folder(self.course_path, self.course_config.prefixes) or ""
+
+    # Botones de una carpeta de ejercicios. 'chapter_dir' es la carpeta que la contiene (da nombre a la copia de trabajo).
+    def _add_exercise_widget(self, path: str, chapter_dir: str):
+        ex_widget = ExerciseWidget(
+            parent=self.exercises_container,
+            folder_path=path,
+            folder_name=os.path.basename(path),
+            dark_mode=self.dark_mode,
+            app_name=self.course_config.app_name or app_display_name(self.data_manager.get_ide_path())
+        )
+
+        # CONECTAMOS las señales a nuestros métodos locales.
+        # Usamos lambda para pasar los argumentos necesarios (ruta fuente, ruta padre)
+        ex_widget.on_open_ide_click = lambda p: self.exercise_actions.open_exercises(p, chapter_dir, self.course_path)
+        ex_widget.on_copy_click = lambda p: self.exercise_actions.copy_to_work_dir(p, chapter_dir, self.course_path)
+
+        self.ex_layout.addWidget(ex_widget)
+
+    # F8: abre con la aplicación configurada la carpeta de ejercicios del capítulo actual o, si no tiene, la común del curso.
 
     def _open_current_exercise_shortcut(self):
         if not self.current_media_info:
@@ -2130,6 +2192,10 @@ class MainWindow(QMainWindow):
             return
 
         exercises = find_exercise_folder(chapter_dir, self.course_config.prefixes)
+        if not exercises:
+            exercises = self._shared_exercises(chapter_dir)
+            if exercises:
+                chapter_dir = self.course_path
         if exercises:
             self.exercise_actions.open_exercises(exercises, chapter_dir, self.course_path)
         else:

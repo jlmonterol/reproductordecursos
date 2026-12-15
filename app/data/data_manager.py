@@ -133,6 +133,20 @@ def _now() -> str:
     return datetime.datetime.now().isoformat(timespec="seconds")
 
 
+_last_instant = datetime.datetime.min
+
+
+# Fecha y hora con microsegundos, siempre posterior a la devuelta antes. Al cambiar de vídeo se guardan casi a la vez el
+# anterior y el nuevo: con milisegundos podían empatar y "Continuar" recordaba el que no era.
+def _now_unique() -> str:
+    global _last_instant
+    now = datetime.datetime.now()
+    if 0 <= (_last_instant - now).total_seconds() < 1:
+        now = _last_instant + datetime.timedelta(microseconds=1)
+    _last_instant = now
+    return now.isoformat(timespec="microseconds")
+
+
 # =================================================
 # CLASE DATAMANAGER (GESTIÓN DE DATOS)
 # =================================================
@@ -473,7 +487,7 @@ class DataManager:
                     position_ms = excluded.position_ms,
                     length_ms = CASE WHEN excluded.length_ms > 0 THEN excluded.length_ms ELSE length_ms END,
                     updated_at = excluded.updated_at
-            """, (cid, rel_path, int(position_ms), int(length_ms or 0), datetime.datetime.now().isoformat(timespec="milliseconds")))
+            """, (cid, rel_path, int(position_ms), int(length_ms or 0), _now_unique()))
 
     # Milisegundos donde se dejó un medio (0 si no hay nada que continuar).
     def get_media_position(self, course_path: str, rel_path: str) -> int:

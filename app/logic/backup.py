@@ -2,7 +2,7 @@
 Función: Copia de seguridad y traslado de los datos del usuario a otro equipo.
 
 Una copia es un archivo .rcbackup (un ZIP) con:
-- user_data.db: la base de datos completa (progreso, apuntes, tests, tiempo de estudio,
+- user_data.db: la base de datos completa (progreso, apuntes, cuestionarios, tiempo de estudio,
   metas, biblioteca, configuración...).
 - manifest.json: fecha, sistema de origen, carpetas donde estaban los cursos y un resumen.
 

@@ -59,7 +59,7 @@ class TestEvaluationDialog(QDialog):
         self.test_name = test_name
         # Clave única del historial (ruta relativa del .test). Si no se indica, se usa el nombre (comportamiento anterior).
         self.test_key = test_key or test_name
-        self.display_name = test_name or test_data.get("title") or tr("Test")
+        self.display_name = test_name or test_data.get("title") or tr("Cuestionario/Evaluación")
         self.dark_mode_enabled = dark_mode_enabled
 
         self.runtime_questions = self._build_runtime_questions()
@@ -136,7 +136,7 @@ class TestEvaluationDialog(QDialog):
     # =================================================
 
     def setup_ui(self):
-        self.setWindowTitle(tr("Test/Evaluación de Conocimiento (Reproductor de Cursos)"))
+        self.setWindowTitle(tr("Cuestionario/Evaluación de Conocimiento (Reproductor de Cursos)"))
 
         # --- LÓGICA DE RESTAURACIÓN DE GEOMETRÍA --- #
 

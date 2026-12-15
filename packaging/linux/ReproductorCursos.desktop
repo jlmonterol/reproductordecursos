@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Reproductor de Cursos
+Name[en]=Course Player
+Comment=Aplicación para reproducir y gestionar cursos de Programación
+Comment[en]=Play and manage programming courses
+Exec="@DESTINO@/ReproductorCursos"
+Icon=@DESTINO@/ReproductorCursos.png
+Terminal=false
+Categories=Education;
+Keywords=cursos;vídeo;programación;estudio;
+StartupWMClass=ReproductorCursos
+StartupNotify=true
