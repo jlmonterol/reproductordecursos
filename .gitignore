@@ -10,3 +10,5 @@ venv/
 /PruebasVA/
 .venv-linux/
 /CURSOS/
+/docs/
+/tests/
