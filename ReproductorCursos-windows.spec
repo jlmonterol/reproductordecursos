@@ -1,6 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 # Ejecutable de Windows (un solo archivo). Generar con:
-#     pyinstaller --noconfirm --distpath dist --workpath build/windows ReproductorCursos-windows.spec
+#     pyinstaller --clean --noconfirm --distpath dist --workpath build/windows ReproductorCursos-windows.spec
 # Incluye la carpeta vlc/ (DLLs de VLC): el equipo donde se use no necesita tener VLC instalado.
 
 a = Analysis(

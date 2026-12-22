@@ -61,7 +61,7 @@
   "Aplicación con la que se abren las carpetas de ejercicios/prácticas de este curso\n(por ejemplo Blender, Photoshop, Krita o tu editor de código).": "Application used to open this course's exercise/practice folders\n(for example Blender, Photoshop, Krita or your code editor).",
   "Seleccionar...": "Select...",
   "Aplicación para prácticas:": "Practice application:",
-  "Las carpetas de cada capítulo cuyo nombre empiece por alguno de estos textos\nse muestran como ejercicios (separados por comas). Ej.: ejercicio, practica, proyecto": "Chapter folders whose name starts with any of these texts\nare shown as exercises (comma-separated). E.g.: exercise, practice, project",
+  "Las carpetas de cada capítulo cuyo nombre empiece por alguno de estos textos\nse muestran como ejercicios (separados por comas, sin importar tildes ni mayúsculas).\nEj.: ejercicio, exercise, practica, proyecto": "Chapter folders whose name starts with any of these texts\nare shown as exercises (comma-separated; accents and capital letters are ignored).\nE.g.: exercise, ejercicio, practice, project",
   "Carpetas de ejercicios/prácticas:": "Exercise/practice folders:",
   "Opcional. Ej.: 00 - Recursos": "Optional. E.g.: 00 - Resources",
   "Carpeta con material del curso (plantillas, imágenes, proyectos...).\nPuede ser relativa a la carpeta del curso. Aparece como botón en 'Archivos relacionados'.": "Folder with course material (templates, images, projects...).\nIt can be relative to the course folder. It appears as a button in 'Related files'.",

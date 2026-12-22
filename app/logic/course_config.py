@@ -25,8 +25,12 @@ from app.utils.i18n import current_language
 OPEN_WITH_COURSE_APP = "course"     # Con la aplicación para prácticas del curso (o la de Opciones).
 OPEN_WITH_SYSTEM = "system"         # Con la aplicación que el equipo tiene asignada a ese tipo de archivo.
 
-# Prefijo por defecto de las carpetas de ejercicios ("ejercicio" cubre también "ejercicios").
-DEFAULT_EXERCISE_PREFIXES = ["ejercicio"]
+# Prefijos por defecto de las carpetas de ejercicios, en español y en inglés sea cual sea el idioma de la interfaz
+# ("ejercicio" cubre también "ejercicios", y "exercise", "exercises").
+DEFAULT_EXERCISE_PREFIXES = ["ejercicio", "exercise"]
+# Valor por defecto de versiones anteriores. Los cursos lo tienen guardado aunque el usuario no lo eligiera (se guarda
+# toda la configuración a la vez), así que se lee como el actual.
+_OLD_DEFAULT_PREFIXES = ["ejercicio"]
 
 
 # =================================================
@@ -71,7 +75,8 @@ class CourseConfig:
         prefixes = raw.get("exercise_prefixes")
         if isinstance(prefixes, list):
             cleaned = [str(p).strip().lower() for p in prefixes if str(p).strip()]
-            cfg.exercise_prefixes = cleaned or list(DEFAULT_EXERCISE_PREFIXES)
+            if cleaned and cleaned != _OLD_DEFAULT_PREFIXES:
+                cfg.exercise_prefixes = cleaned
         return cfg
 
     def save(self, data_manager: DataManager, course_path: str) -> None:
@@ -79,7 +84,7 @@ class CourseConfig:
 
     # --- Valores derivados --- #
 
-    # Prefijos listos para str.startswith().
+    # Prefijos para is_exercise_dir() (course_layout.py).
     @property
     def prefixes(self) -> Tuple[str, ...]:
         return tuple(self.exercise_prefixes) or tuple(DEFAULT_EXERCISE_PREFIXES)

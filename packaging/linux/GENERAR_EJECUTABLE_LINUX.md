@@ -58,8 +58,11 @@ python main.py
 ## Paso 3. Generar el ejecutable
 
 ```bash
-pyinstaller --noconfirm --distpath dist/linux --workpath build/linux ReproductorCursos-linux.spec
+pyinstaller --clean --noconfirm --distpath dist/linux --workpath build/linux ReproductorCursos-linux.spec
 ```
+
+`--clean` borra la caché de compilaciones anteriores: sin él, PyInstaller puede dar por bueno el
+ejecutable anterior y no volver a compilar (se nota porque termina en menos de un segundo).
 
 Al terminar debe aparecer `Build complete!`. El resultado es `dist/linux/ReproductorCursos`, que **reemplaza** al anterior.
 

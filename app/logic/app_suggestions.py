@@ -21,7 +21,7 @@ from typing import Dict, Iterable, List, Tuple
 from app.config import VIDEO_EXTS, AUDIO_EXTS
 from app.logic import app_catalog
 from app.logic.app_catalog import CatalogApp
-from app.logic.course_layout import TEST_EXT
+from app.logic.course_layout import TEST_EXT, is_exercise_dir
 
 MAX_SUGGESTIONS = 5
 MAX_EXTENSIONS = 6                  # Tipos de archivo que se tienen en cuenta (los más frecuentes).
@@ -72,7 +72,7 @@ def exercise_extensions(course_path: str, prefixes: Iterable[str]) -> Dict[str, 
                 continue
             if is_dir:
                 if name not in _SKIPPED_DIRS and not name.startswith("."):
-                    pending.append((entry.path, is_exercise or bool(prefixes) and name.startswith(prefixes)))
+                    pending.append((entry.path, is_exercise or is_exercise_dir(name, prefixes)))
                 continue
             files += 1
             ext = os.path.splitext(name)[1]

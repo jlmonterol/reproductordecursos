@@ -82,7 +82,7 @@ Los datos del usuario se guardan en `%LOCALAPPDATA%\JLMLSoft`.
 Con el entorno virtual activado y las dependencias de `requirements.txt` instaladas:
 
 ```powershell
-pyinstaller --noconfirm --distpath dist --workpath build/windows ReproductorCursos-windows.spec
+pyinstaller --clean --noconfirm --distpath dist --workpath build/windows ReproductorCursos-windows.spec
 ```
 
 El ejecutable queda en `dist/ReproductorCursos2.exe` e incluye VLC: no hace falta instalar nada más.
@@ -132,7 +132,7 @@ Guía completa, paso a paso: [GENERAR_EJECUTABLE_LINUX.md](packaging/linux/GENER
 
 ```bash
 pip install -r requirements.txt
-pyinstaller --noconfirm --distpath dist/linux --workpath build/linux ReproductorCursos-linux.spec
+pyinstaller --clean --noconfirm --distpath dist/linux --workpath build/linux ReproductorCursos-linux.spec
 bash packaging/linux/instalar.sh
 ```
 

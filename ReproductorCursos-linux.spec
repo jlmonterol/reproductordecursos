@@ -1,6 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 # Ejecutable de Linux (un solo archivo). Generar con:
-#     pyinstaller --noconfirm --distpath dist/linux --workpath build/linux ReproductorCursos-linux.spec
+#     pyinstaller --clean --noconfirm --distpath dist/linux --workpath build/linux ReproductorCursos-linux.spec
 # En Linux se usa el VLC del sistema, por eso NO se incluye la carpeta vlc/ (DLLs de Windows).
 
 a = Analysis(

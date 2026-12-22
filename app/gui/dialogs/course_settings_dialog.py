@@ -90,7 +90,7 @@ class CourseSettingsDialog(QDialog):
         # Prefijos de carpetas de ejercicios.
         self.txt_prefixes = QLineEdit(", ".join(self.config.exercise_prefixes))
         self.txt_prefixes.setToolTip(tr("Las carpetas de cada capítulo cuyo nombre empiece por alguno de estos textos\n"
-                                     "se muestran como ejercicios (separados por comas). Ej.: ejercicio, practica, proyecto"))
+                                     "se muestran como ejercicios (separados por comas, sin importar tildes ni mayúsculas).\nEj.: ejercicio, exercise, practica, proyecto"))
         form.addRow(tr("Carpetas de ejercicios/prácticas:"), self.txt_prefixes)
 
         # Recursos.

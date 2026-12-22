@@ -24,7 +24,7 @@ from app.utils.helpers import natural_sort_key
 TEST_EXT = ".test"
 
 # Inicio del nombre (sin acentos ni mayúsculas) de las carpetas que contienen tests.
-TEST_DIR_PREFIXES = ("test", "evaluacion", "cuestionario", "examen", "quiz")
+TEST_DIR_PREFIXES = ("test", "evaluacion", "cuestionario", "exam", "quiz", "assessment")   # "exam": examen, exams.
 
 # Niveles de subcarpetas que se revisan dentro de una carpeta de tests ("Tests/Capítulo 1/x.test").
 _MAX_TEST_DEPTH = 2
@@ -44,6 +44,12 @@ def name_key(name: str) -> str:
     decomposed = unicodedata.normalize("NFD", name)
     plain = "".join(c for c in decomposed if not unicodedata.combining(c))
     return " ".join(plain.casefold().split())
+
+
+# True si el nombre de una carpeta empieza por alguno de los prefijos de ejercicios (sin distinguir acentos ni mayúsculas).
+def is_exercise_dir(name: str, prefixes: Iterable[str]) -> bool:
+    keys = tuple(key for key in map(name_key, prefixes) if key)
+    return bool(keys) and name_key(name).startswith(keys)
 
 
 def _is_test(name: str) -> bool:
@@ -71,8 +77,7 @@ def find_tests(folder: str, exercise_prefixes: Iterable[str] = ()) -> Tuple[List
         children = _list_dir(path)
         if _has_media(path, _MAX_MEDIA_DEPTH):
             continue
-        by_name = name_key(entry).startswith(TEST_DIR_PREFIXES) or (
-            bool(exercise_prefixes) and entry.lower().startswith(exercise_prefixes))
+        by_name = name_key(entry).startswith(TEST_DIR_PREFIXES) or is_exercise_dir(entry, exercise_prefixes)
         if by_name or any(_is_test(c) for c in children):
             dirs.append(entry)
             tests.extend(_tests_within(path, _MAX_TEST_DEPTH))

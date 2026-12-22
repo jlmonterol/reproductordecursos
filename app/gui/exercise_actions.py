@@ -24,6 +24,7 @@ from PyQt6.QtCore import QUrl
 from app.data.data_manager import DataManager
 from app.logic.file_manager import FileManager
 from app.logic import app_catalog
+from app.logic.course_layout import is_exercise_dir
 from app.logic.course_config import (CourseConfig, DEFAULT_EXERCISE_PREFIXES, OPEN_WITH_COURSE_APP, OPEN_WITH_SYSTEM,
                                      app_display_name)
 from app.gui.dialogs.message_dialogs import show_info, ask_open_location, ask_open_file
@@ -44,7 +45,7 @@ def find_exercise_folder(chapter_dir: str, prefixes=EXERCISE_PREFIXES) -> Option
     try:
         for entry in sorted(os.listdir(chapter_dir), key=natural_sort_key):
             full_path = os.path.join(chapter_dir, entry)
-            if os.path.isdir(full_path) and entry.lower().startswith(tuple(prefixes)):
+            if os.path.isdir(full_path) and is_exercise_dir(entry, prefixes):
                 return full_path
     except OSError:
         pass

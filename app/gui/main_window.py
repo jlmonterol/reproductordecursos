@@ -66,6 +66,7 @@ from app.gui.dialogs.message_dialogs import (show_info, ask_confirmation, ask_re
                                              NOTES_SAVE, NOTES_CANCEL, show_course_info as show_course_info_dialog)
 from app.gui.dialogs.note_versions_dialog import NoteVersionsDialog
 from app.gui.exercise_actions import ExerciseActions, find_exercise_folder
+from app.logic.course_layout import is_exercise_dir
 from app.gui.tree_manager import CourseTreeManager
 from app.gui.app_icon import app_icon
 from app.gui.styles import apply_theme, slider_qss, title_color, time_label_color, link_color
@@ -2147,7 +2148,7 @@ class MainWindow(QMainWindow):
 
             # SECCIÓN EJERCICIOS (Refactorizada con Widget)
             # Las carpetas de ejercicios/prácticas se reconocen por los prefijos configurados en el curso.
-            if os.path.isdir(full_p) and f.lower().startswith(self.course_config.prefixes):
+            if os.path.isdir(full_p) and is_exercise_dir(f, self.course_config.prefixes):
                 self._add_exercise_widget(full_p, folder)
 
             elif os.path.isfile(full_p):
