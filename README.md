@@ -2,7 +2,9 @@
 
 > Aplicación de escritorio para estudiar cursos en vídeo o audio de **cualquier temática** (programación, diseño, animación, idiomas, música, ciencias…), con apuntes, ejercicios, cuestionarios, calendario de estudio y temporizador Pomodoro. Funciona en **Windows** y **Linux**.
 
-**Versión 2.8** · 14 de diciembre de 2026 · Autor: Jose Luis Montero Laguado
+**Versión 2.8.1** · 22 de diciembre de 2026 · Autor: Jose Luis Montero Laguado
+
+📖 **Manual de uso:** [español](manual/manual_es.html) · [English](manual/manual_en.html) (descarga el archivo y ábrelo en el navegador)
 
 ## 📄 Descripción
 
