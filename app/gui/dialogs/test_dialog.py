@@ -222,6 +222,7 @@ class TestEvaluationDialog(QDialog):
         # A. Texto Pregunta.
 
         self.qTextLabel = QLabel("")
+        self.qTextLabel.setTextFormat(Qt.TextFormat.PlainText) # Las etiquetas HTML se muestran tal como se escribieron.
         self.qTextLabel.setWordWrap(True)
         self.qTextLabel.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.qTextLabel.setStyleSheet("""
@@ -494,7 +495,9 @@ class TestEvaluationDialog(QDialog):
             lbl_letter.setStyleSheet("font-size: 12pt;")
             lbl_letter.setFixedWidth(25)
 
-            lbl_text = QLabel(ans_text)
+            lbl_text = QLabel()
+            lbl_text.setTextFormat(Qt.TextFormat.PlainText)
+            lbl_text.setText(ans_text)
             lbl_text.setWordWrap(True)
             lbl_text.setStyleSheet("font-size: 12pt;")
             lbl_text.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -550,7 +553,7 @@ class TestEvaluationDialog(QDialog):
         if explanation:
             self.explLabel.setVisible(True)
             self.explText.setVisible(True)
-            self.explText.setText(explanation)
+            self.explText.setPlainText(explanation)
         else:
             self.explLabel.setVisible(False)
             self.explText.setVisible(False)
@@ -733,9 +736,9 @@ class TestEvaluationDialog(QDialog):
         self.msgLabel.setText(msg)
         self.msgLabel.setStyleSheet(f"color: {color}; font-size: 10pt; font-weight: bold;")
 
-        self.correctText.setText("\n\n".join(correct_txt) if correct_txt else tr("Ninguna"))
-        self.incorrectText.setText("\n\n".join(incorrect_txt) if incorrect_txt else tr("Ninguna"))
-        self.finalMsgText.setText(final_msg)
+        self.correctText.setPlainText("\n\n".join(correct_txt) if correct_txt else tr("Ninguna"))
+        self.incorrectText.setPlainText("\n\n".join(incorrect_txt) if incorrect_txt else tr("Ninguna"))
+        self.finalMsgText.setPlainText(final_msg)
 
         self.prevBtn.setVisible(False)
         self.checkBtn.setVisible(False)

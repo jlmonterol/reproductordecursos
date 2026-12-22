@@ -12,8 +12,8 @@ de carpetas de datos.
 # =================================================
 
 # Metadatos de la aplicación
-APP_NAME = "Reproductor de Cursos v2.8.1"
-APP_VERSION = "2.8.1"
+APP_NAME = "Reproductor de Cursos v2.8.2"
+APP_VERSION = "2.8.2"
 PUBLISH_DATE = "22 de Diciembre del 2026"
 AUTHOR = "Jose Luis Montero Laguado"
 CONTACT_EMAIL = "jlmonterol@outlook.com"
